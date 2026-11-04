@@ -138,3 +138,7 @@ mockups/                    设计稿（HTML + CSS），可用浏览器直接打
 
 > 反编译的原始产物（旧版 `SettingsForm`、`BrightnessPopupForm`、`FlatButton` 等）
 > 未纳入仓库。如需查阅，可用 `ilspycmd` 自行反编译旧版 exe。
+
+## 许可证
+
+[MIT](LICENSE)
