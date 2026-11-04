@@ -1,8 +1,15 @@
 # ThemeSwitcher
 
+[![Release](https://img.shields.io/github/v/release/Rrrker/ThemeSwitcher)](https://github.com/Rrrker/ThemeSwitcher/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![.NET](https://img.shields.io/badge/.NET-8.0%20Desktop-blueviolet)](https://dotnet.microsoft.com/download/dotnet/8.0)
+
 Windows 托盘小工具：按时间自动切换系统浅色 / 深色主题，可联动调节显示器亮度。
 
 > 一个托盘图标，一个快捷面板，没有设置窗口。左键点开就能改完所有选项。
+>
+> **不想编译？** 直接去 [Releases](https://github.com/Rrrker/ThemeSwitcher/releases/latest)
+> 下载 zip，解压后双击 `ThemeSwitcher.exe` 即可。
 
 ---
 
