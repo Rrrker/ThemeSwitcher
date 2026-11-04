@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>12.0</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>ThemeSwitcher</AssemblyName>
+    <RootNamespace>ThemeSwitcher</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!--
+      版本号统一在下面维护，由 SDK 自动生成程序集信息。
+      不要再放一个手写的 Properties/AssemblyInfo.cs：
+      那样会和这里的值打架，而且 AssemblyVersion 不变时
+      MSBuild 的增量编译会跳过重编译，导致源码改了 dll 却没更新。
+    -->
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
+    <Company>ThemeSwitcher</Company>
+    <Product>ThemeSwitcher</Product>
+    <Description>Windows 深浅色主题与亮度切换工具</Description>
+    <NuGetAudit>false</NuGetAudit>
+
+    <!--
+      发布策略：框架依赖 + 向前滚动。
+
+      为什么不再打包成自包含单文件（68 MB）：
+        1. 自包含单文件启动时要把原生库解压到 %TEMP%\.net，
+           这一步在某些环境下会被拒绝（实测错误码 5），程序直接静默退出；
+        2. 体积大 400 倍，而绝大多数 Windows 用户机器上已经有 .NET 运行时。
+
+      为什么不锁死 net8：
+        很多机器（包括开发机）只装了更新的 .NET 9/10，没有 8。
+        RollForward=LatestMajor 让 net8.0 编译的程序可以跑在 9/10 上，
+        不会出现「明明装了 .NET 却提示缺 8.0」。
+    -->
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 使用 NuGet 原始依赖，不再引用反编译时使用的临时 dll。 -->
+    <PackageReference Include="System.Management" Version="8.0.0" />
+    <EmbeddedResource Include="ThemeSwitcher.Assets.app.ico" LogicalName="ThemeSwitcher.Assets.app.ico" />
+  </ItemGroup>
+</Project>

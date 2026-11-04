@@ -1,0 +1,197 @@
+using System;
+using System.Linq;
+using System.Runtime.Versioning;
+using System.Threading;
+using System.Windows.Forms;
+using ThemeSwitcher.Core;
+using ThemeSwitcher.Models;
+using ThemeSwitcher.Utils;
+
+namespace ThemeSwitcher;
+
+internal static class Program
+{
+    // 名称固定，与新旧版本一致。重复打开时不再创建第二个托盘图标。
+    private const string MutexName = @"Global\ThemeSwitcher_SingleInstance_8F3A2E";
+
+    [STAThread]
+    [SupportedOSPlatform("windows")]
+    private static void Main(string[] args)
+    {
+        // 先写启动横幅：即使后面任何一步崩溃，也能在日志里看到“程序确实起来过”。
+        // 日志写不进去时会自动降级到 %TEMP%，不会静默丢失。
+        Logger.WriteStartupBanner(args);
+
+        // 再挂异常记录，捕获初始化阶段的崩溃堆栈。
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            Logger.Error($"未处理异常: {e.ExceptionObject}");
+        try
+        {
+            Run(args);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"启动失败: {ex}");
+            throw;
+        }
+    }
+
+    private static void Run(string[] args)
+    {
+        // 发布自检入口：只验证 exe 能否加载，不探测亮度、写配置或启动托盘。
+        if (args.Contains("--verify-only", StringComparer.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("ThemeSwitcher 自检通过。");
+            return;
+        }
+
+        // 路径诊断：把程序实际解析到的目录打印出来。
+        // 排查「日志/配置写到哪去了」时用，比看代码可靠。
+        if (args.Contains("--path-check", StringComparer.OrdinalIgnoreCase))
+        {
+            PathDiagnostics.Run();
+            return;
+        }
+
+        // 托盘诊断：检查系统托盘结构、当前图标数量。
+        // 用于排查「进程在跑但看不到托盘图标」。
+        if (args.Contains("--tray-check", StringComparer.OrdinalIgnoreCase))
+        {
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            TrayProbe.Dump();
+            return;
+        }
+
+        // 运行时诊断：报告本机装了什么 .NET，是否满足要求。
+        // 供启动器（launcher）和排障使用。
+        if (args.Contains("--runtime-check", StringComparer.OrdinalIgnoreCase))
+        {
+            RuntimeCheck.Result r = RuntimeCheck.Check();
+            Console.WriteLine(r.Ok ? "OK" : "MISSING");
+            Console.WriteLine("桌面运行时: " + (string.IsNullOrEmpty(r.DesktopVersion) ? "(无)" : r.DesktopVersion));
+            Console.WriteLine("核心运行时: " + (string.IsNullOrEmpty(r.CoreVersion) ? "(无)" : r.CoreVersion));
+            Console.WriteLine("说明: " + r.Message);
+            Environment.ExitCode = r.Ok ? 0 : 2;
+            return;
+        }
+
+        using var singleInstance = new Mutex(initiallyOwned: true, MutexName, out bool createdNew);
+        if (!createdNew)
+        {
+            // 已有实例正在运行，直接退出，不注册启动项，也不创建新托盘图标。
+            return;
+        }
+
+        Logger.Info("启动 ThemeSwitcher，参数: " + string.Join(" ", args));
+        Config config = ConfigStore.Load();
+        Application.ThreadException += (_, e) => Logger.Error($"UI 异常: {e.Exception}");
+        Logger.Info("准备初始化 WinForms 视觉样式。");
+        try
+        {
+            ApplicationConfiguration.Initialize();
+        }
+        catch (Exception ex)
+        {
+            // EnableVisualStyles 会在临时目录创建激活上下文。
+            // 若临时目录不可写（受限会话/安全软件），跳过视觉样式继续运行，
+            // 而不是让托盘工具在启动阶段直接崩溃。
+            Logger.Warn("视觉样式初始化失败，继续以兼容模式启动: " + ex.Message);
+            try
+            {
+                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            }
+            catch
+            {
+            }
+        }
+        Logger.Info("WinForms 初始化完成。");
+
+        // 调试入口：把面板绘制成 PNG，用于肉眼核对版式。
+        // 不创建托盘、不写配置、不探测亮度，跑完即退出。
+        if (args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
+        {
+            Environment.ExitCode = SelfTest.RunAll();
+            return;
+        }
+
+        string? shotPath = GetArgValue(args, "--render-panel");
+        if (shotPath != null)
+        {
+            try
+            {
+                // 支持 --dark / --light 强制指定明暗版本；都不给则跟随系统。
+                bool? force = null;
+                if (args.Contains("--dark", StringComparer.OrdinalIgnoreCase))
+                {
+                    force = true;
+                }
+                else if (args.Contains("--light", StringComparer.OrdinalIgnoreCase))
+                {
+                    force = false;
+                }
+
+                if (force.HasValue)
+                {
+                    FormRenderer.RenderPanelToFile(config, shotPath, force.Value);
+                }
+                else
+                {
+                    FormRenderer.RenderPanelToFile(config, shotPath);
+                }
+
+                Console.WriteLine("已输出: " + shotPath);
+                return;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("渲染面板失败: " + ex);
+                Console.WriteLine("渲染失败: " + ex.Message);
+                Console.WriteLine(ex.StackTrace);
+                if (ex.InnerException != null)
+                {
+                    Console.WriteLine("---- 内部异常 ----");
+                    Console.WriteLine(ex.InnerException.Message);
+                    Console.WriteLine(ex.InnerException.StackTrace);
+                }
+                return;
+            }
+        }
+
+        BrightnessCapability capability = BrightnessService.Detect();
+        Logger.Info($"亮度调节能力探测: {capability}");
+
+        using var scheduler = new SchedulerService(config);
+        using var trayApp = new TrayApp(config, scheduler);
+        Logger.Info("托盘图标已创建，准备启动调度器。");
+        // 先建立托盘消息循环，再创建唤醒监听窗口。
+        scheduler.Start();
+
+        if (args.Contains("--show-panel", StringComparer.OrdinalIgnoreCase) ||
+            args.Contains("--show-settings", StringComparer.OrdinalIgnoreCase) ||
+            args.Contains("--show-brightness", StringComparer.OrdinalIgnoreCase))
+        {
+            // 旧版的两个参数保留为别名，避免已有快捷方式失效。
+            trayApp.ShowPanelOnStartup();
+        }
+        Application.Run(trayApp);
+        Logger.Info("ThemeSwitcher 已退出。");
+    }
+
+    /// <summary>取形如 --name=value 或 --name value 的参数值。</summary>
+    private static string? GetArgValue(string[] args, string name)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (a.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return i + 1 < args.Length ? args[i + 1] : "panel.png";
+            }
+            if (a.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase))
+            {
+                return a.Substring(name.Length + 1);
+            }
+        }
+        return null;
+    }
+}

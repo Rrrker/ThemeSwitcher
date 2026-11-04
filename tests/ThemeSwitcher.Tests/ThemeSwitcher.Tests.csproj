@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 测试直接使用真实配置类，避免 Python 规则与 C# 实现脱节。 -->
+    <Compile Include="..\..\src\RecoveredNew\ThemeSwitcher.Models\Config.cs" Link="Config.cs" />
+    <Compile Include="..\..\src\RecoveredNew\ThemeSwitcher.Models\AppTheme.cs" Link="AppTheme.cs" />
+  </ItemGroup>
+</Project>

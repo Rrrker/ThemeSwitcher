@@ -1,0 +1,163 @@
+using System;
+using System.Threading;
+using System.Windows.Forms;
+using ThemeSwitcher.Models;
+using ThemeSwitcher.Utils;
+
+namespace ThemeSwitcher.Core;
+
+/// <summary>
+/// 按时间校正主题。
+///
+/// 关键原则：定时器只是“提醒检查”，真正需要哪个主题永远由当前时间决定。
+/// 即使电脑睡眠错过了某个时间点，醒来后也能通过唤醒消息或周期检查恢复。
+/// </summary>
+public sealed class SchedulerService : IDisposable
+{
+    private sealed class PowerBroadcastWindow : NativeWindow
+    {
+        private readonly SchedulerService _owner;
+
+        public PowerBroadcastWindow(SchedulerService owner)
+        {
+            _owner = owner;
+            // 必须在 UI 线程创建，才能进入 WinForms 的消息循环。
+            CreateHandle(new CreateParams());
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Native.Win32.WM_POWERBROADCAST)
+            {
+                int powerEvent = m.WParam.ToInt32();
+                if (powerEvent == Native.Win32.PBT_APMRESUMESUSPEND ||
+                    powerEvent == Native.Win32.PBT_APMRESUMEAUTOMATIC)
+                {
+                    _owner.OnSystemResume();
+                }
+            }
+            base.WndProc(ref m);
+        }
+    }
+
+    private static readonly TimeSpan CheckPeriod = TimeSpan.FromSeconds(30);
+    private readonly Config _config;
+    private readonly object _sync = new();
+    private System.Threading.Timer? _timer;
+    private System.Threading.Timer? _wakeRetryTimer;
+    private PowerBroadcastWindow? _powerWindow;
+    private bool _disposed;
+
+    public SchedulerService(Config config)
+    {
+        _config = config;
+    }
+
+    // 必须在创建托盘图标之后的 UI 线程调用，唤醒窗口才能收到消息。
+    public void Start()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        if (!_config.AutoSwitchEnabled)
+        {
+            Logger.Info("自动切换已禁用，调度器不启动。");
+            return;
+        }
+
+        EnsurePowerWindow();
+        CheckNow("启动校正");
+        lock (_sync)
+        {
+            if (_timer == null)
+            {
+                // 固定周期检查是兜底。它不依赖某次长延时定时器能否跨越睡眠。
+                _timer = new System.Threading.Timer(_ => CheckNow("周期校正"), null,
+                    CheckPeriod, CheckPeriod);
+            }
+        }
+        Logger.Info("调度器已启动（唤醒校正 + 每 30 秒周期校正）。");
+    }
+
+    public void Stop()
+    {
+        lock (_sync)
+        {
+            _timer?.Dispose();
+            _timer = null;
+            _wakeRetryTimer?.Dispose();
+            _wakeRetryTimer = null;
+        }
+    }
+
+    public void OnConfigChanged()
+    {
+        Stop();
+        Start();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        Stop();
+        _powerWindow?.DestroyHandle();
+        _powerWindow = null;
+    }
+
+    private void EnsurePowerWindow()
+    {
+        if (_powerWindow == null)
+        {
+            _powerWindow = new PowerBroadcastWindow(this);
+        }
+    }
+
+    private void OnSystemResume()
+    {
+        Logger.Info("检测到系统从睡眠唤醒，立即校正主题。");
+        // 唤醒时显示器、主题服务可能还没准备好。先检查一次，再延迟重试。
+        CheckNow("唤醒校正");
+        lock (_sync)
+        {
+            _wakeRetryTimer?.Dispose();
+            _wakeRetryTimer = new System.Threading.Timer(_ => CheckNow("唤醒后复核"), null,
+                TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void CheckNow(string reason)
+    {
+        if (_disposed || !_config.AutoSwitchEnabled)
+        {
+            return;
+        }
+
+        // Timer 回调在线程池运行。串行化检查，避免旧回调与新回调同时操作。
+        lock (_sync)
+        {
+            if (_disposed || !_config.AutoSwitchEnabled)
+            {
+                return;
+            }
+            try
+            {
+                DateTime now = DateTime.Now;
+                AppTheme target = _config.GetThemeAt(now.Hour * 60 + now.Minute);
+                if (target != ThemeService.GetCurrentTheme())
+                {
+                    Logger.Info($"{reason}: -> {target}（当前 {now:HH:mm}）");
+                    ThemeService.ApplyTheme(target, _config);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"{reason}异常: {ex.Message}");
+            }
+        }
+    }
+}

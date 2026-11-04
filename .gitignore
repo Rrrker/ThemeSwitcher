@@ -1,0 +1,48 @@
+# ============ 编译产物 ============
+**/bin/
+**/obj/
+publish/
+release/
+
+# ============ 构建工具与缓存（体积巨大，不入仓）============
+# .tools/ 是项目内置的 .NET SDK，约 920 MB
+.tools/
+# .nuget/ 是 NuGet 包缓存，约 380 MB
+.nuget/
+.dotnet-home/
+.tmp/
+.analysis_deps/
+.acl-recovery/
+.recovered/
+
+# ============ 旧版本备份 ============
+# new/ 是反编译前的原始 exe
+new/
+# src/RecoveredOld/ 是反编译原始产物，仅供追溯，不参与编译
+src/RecoveredOld/
+
+# ============ 编辑器 / 系统 ============
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
+
+# ============ 运行时产物（防止误生成在项目根）============
+/ThemeSwitcher.exe
+/ThemeSwitcher.dll
+/ThemeSwitcher.pdb
+/ThemeSwitcher.deps.json
+/ThemeSwitcher.runtimeconfig.json
+/System.Management.dll
+startup-proof.txt
+render*.txt
+
+# ============ 临时截图 ============
+# 只忽略构建时随手生成的，设计稿前后对比图（mockups/exports/）要保留
+/panel*.png
+/.tmp/*.png
+
+# 设计稿渲染截图：HTML 可随时重新渲染，不入仓
+mockups/exports/*.png

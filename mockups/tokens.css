@@ -1,0 +1,163 @@
+/* Theme Switcher — 设计变量
+   深色为默认；浅色用 [data-theme="light"] 覆盖。
+   所有颜色、字号、圆角、间距只从这里取，改这一个文件所有屏一起变。 */
+
+:root{
+  /* ---- 表面：带一点蓝味的暖灰，不用纯灰 ---- */
+  --bg:            #21242b;
+  --surface:       #272a32;
+  --surface-2:     #2e313a;
+  --surface-3:     #363a44;
+  --surface-hover: rgba(255,255,255,.06);
+  --surface-sunk:  rgba(0,0,0,.26);
+
+  /* ---- 描边 ---- */
+  --line:          rgba(255,255,255,.09);
+  --line-strong:   rgba(255,255,255,.16);
+
+  /* ---- 文字（对比度均 ≥ 4.5:1 对 --surface） ---- */
+  --text:          #f2f4f7;
+  --text-2:        #c3cad4;
+  --text-muted:    #9aa3b0;
+
+  /* ---- 主色：Windows 11 强调蓝（一切的“可交互”都用它） ---- */
+  --accent:        #60cdff;
+  --accent-hover:  #8bdcff;
+  --accent-ink:    #04212e;
+  --accent-strong: #60cdff;   /* 小字用，浅色主题下要比 --accent 更深 */
+  --accent-soft:   rgba(96,205,255,.14);
+  --accent-line:   rgba(96,205,255,.36);
+
+  /* ---- 暖色：只表示“浅色时段”，不参与交互 ---- */
+  --warm:          #f0b43c;
+  --warm-hover:    #f7c766;
+  --warm-strong:   #f0b43c;
+  --warm-soft:     rgba(240,180,60,.14);
+  --warm-line:     rgba(240,180,60,.30);
+
+  /* ---- 24 小时弧线 ---- */
+  --arc-track:     rgba(255,255,255,.13);
+  --arc-tick:      rgba(255,255,255,.22);
+
+  /* ---- 控件内部 ---- */
+  --seg-active-bg: rgba(255,255,255,.15);
+  --seg-active-fg: #ffffff;
+  --track:         #4d535f;
+  --switch-off:    #4b515d;
+  --switch-knob:   #e9edf1;
+  --switch-on-knob:var(--accent-ink);
+
+  /* ---- 桌面与任务栏（只给设计稿用） ---- */
+  --wall:
+    radial-gradient(1100px 620px at 74% 16%, rgba(56,108,178,.40), transparent 62%),
+    radial-gradient(820px 560px at 14% 86%, rgba(20,70,108,.42), transparent 66%),
+    linear-gradient(158deg,#0a1018 0%,#0d1826 52%,#070c12 100%);
+  --vignette: radial-gradient(120% 90% at 50% 42%, transparent 42%, rgba(0,0,0,.42) 100%);
+  --chrome-bg:    rgba(19,22,29,.88);
+  --chrome-line:  rgba(255,255,255,.07);
+  --chrome-fg:    #c8d2dd;
+  --chrome-fg-dim:#8b95a1;
+  --chrome-clock: #e7ebef;
+  --chrome-app-bg: linear-gradient(150deg,rgba(255,255,255,.13),rgba(255,255,255,.03));
+
+  /* ---- 说明卡 ---- */
+  --spec-bg:      rgba(13,17,24,.86);
+  --spec-fg:      #dbe2ea;
+  --spec-eyebrow: #8fa4bb;
+
+  /* ---- 字号阶梯（比例 1.25，全屏最多 5 档） ---- */
+  --fs-xl:   40px;   /* 大号时刻，主焦点 */
+  --fs-lg:   20px;   /* 区段数字 */
+  --fs-md:   16px;   /* 卡片标题 */
+  --fs-sm:   14px;   /* 正文、开关行 */
+  --fs-xs:   12px;   /* 说明、刻度 */
+
+  /* ---- 间距（4 的倍数） ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* ---- 圆角：嵌套时内圆角 = 外圆角 − 内边距 ---- */
+  --r-window: 14px;
+  --r-card:   10px;
+  --r-ctl:    8px;
+  --r-chip:   6px;
+  --r-pill:   999px;
+
+  /* ---- 阴影 ---- */
+  --shadow-window: 0 28px 64px rgba(0,0,0,.60), 0 2px 10px rgba(0,0,0,.40), inset 0 1px 0 rgba(255,255,255,.07);
+  --shadow-thumb:  0 1px 4px rgba(0,0,0,.50);
+
+  /* ---- 字体 ---- */
+  --font: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+
+  /* ---- 动效 ---- */
+  --ease: cubic-bezier(.2,.8,.2,1);
+  --dur: 180ms;
+}
+
+/* =========================================================
+   浅色主题
+   ========================================================= */
+[data-theme="light"]{
+  --bg:            #ecedf1;
+  --surface:       #fbfbfd;
+  --surface-2:     #f2f4f7;
+  --surface-3:     #e9edf2;
+  --surface-hover: rgba(0,0,0,.05);
+  --surface-sunk:  rgba(0,0,0,.055);
+
+  --line:          rgba(20,26,36,.10);
+  --line-strong:   rgba(20,26,36,.15);
+
+  --text:          #1b1e23;
+  --text-2:        #414751;
+  --text-muted:    #5c6169;
+
+  --accent:        #0078d4;
+  --accent-hover:  #0a86e8;
+  --accent-ink:    #ffffff;
+  --accent-strong: #005a9e;
+  --accent-soft:   rgba(0,120,212,.10);
+  --accent-line:   rgba(0,120,212,.26);
+
+  --warm:          #c2710c;
+  --warm-hover:    #a35f08;
+  --warm-strong:   #8a5000;
+  --warm-soft:     rgba(194,113,12,.12);
+  --warm-line:     rgba(194,113,12,.28);
+
+  --arc-track:     rgba(20,26,36,.13);
+  --arc-tick:      rgba(20,26,36,.22);
+
+  --seg-active-bg: #ffffff;
+  --seg-active-fg: #1b1e23;
+  --track:         #d6dbe3;
+  --switch-off:    #c3c9d2;
+  --switch-knob:   #ffffff;
+  --switch-on-knob:#ffffff;
+
+  --wall:
+    radial-gradient(1000px 620px at 72% 16%, rgba(118,158,212,.34), transparent 62%),
+    radial-gradient(820px 560px at 16% 88%, rgba(168,188,214,.34), transparent 66%),
+    linear-gradient(160deg,#f0f4f9 0%,#e5ebf3 55%,#dde5ef 100%);
+  --vignette: radial-gradient(120% 90% at 50% 42%, transparent 48%, rgba(70,92,124,.12) 100%);
+  --chrome-bg:    rgba(246,248,251,.90);
+  --chrome-line:  rgba(20,26,36,.08);
+  --chrome-fg:    #4b5260;
+  --chrome-fg-dim:#6d7480;
+  --chrome-clock: #2b3038;
+  --chrome-app-bg: linear-gradient(150deg,rgba(255,255,255,.95),rgba(255,255,255,.60));
+
+  --spec-bg:      rgba(255,255,255,.90);
+  --spec-fg:      #2b313b;
+  --spec-eyebrow: #5c6169;
+
+  --shadow-window: 0 24px 56px rgba(16,24,40,.16), 0 2px 8px rgba(16,24,40,.08), inset 0 1px 0 rgba(255,255,255,.95);
+  --shadow-thumb:  0 1px 4px rgba(16,24,40,.28);
+}

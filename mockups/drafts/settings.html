@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-layout="settings">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="web">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设置 · Theme Switcher</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  .desktop{
+    width:100%;max-width:1240px;min-height:760px;
+    display:grid;grid-template-columns:minmax(260px,320px) minmax(0,1fr);
+    align-items:start;gap:var(--sp-8);
+    padding:var(--sp-6);
+  }
+
+  .spec{position:static;width:auto}
+
+  /* ---------- 设置窗口 ---------- */
+  .win{
+    width:508px;justify-self:center;
+    border-radius:var(--r-window);
+    background:linear-gradient(180deg,var(--surface),var(--bg));
+    border:1px solid var(--line-strong);
+    box-shadow:var(--shadow-window);
+    overflow:hidden;
+  }
+
+  /* 标题栏：仿 Windows 11 的 32px 高 */
+  .titlebar{
+    display:flex;align-items:center;gap:var(--sp-2);
+    height:40px;padding:0 var(--sp-4);
+    border-bottom:1px solid var(--line);
+  }
+  .titlebar .ic{width:15px;height:15px;stroke:var(--accent)}
+  .titlebar span{font-size:var(--fs-sm);color:var(--text-2);font-weight:500}
+  .titlebar .spacer{flex:1}
+  .placeholder{
+    width:14px;height:14px;position:relative;
+    display:grid;place-items:center;color:var(--text-muted);
+  }
+  .placeholder .ic{width:13px;height:13px;stroke:currentColor}
+
+  /* 内容区 */
+  .content{padding:var(--sp-4) var(--sp-5) var(--sp-3)}
+
+  .page-title{
+    font-size:var(--fs-md);font-weight:600;
+    letter-spacing:-.01em;line-height:1.25;
+  }
+  .page-sub{
+    font-size:var(--fs-xs);color:var(--text-muted);
+    margin-top:2px;margin-bottom:var(--sp-3);
+    font-variant-numeric:tabular-nums;
+  }
+
+  /* 卡片：替代原来的 GroupBox */
+  .card{
+    background:var(--surface-2);
+    border:1px solid var(--line);
+    border-radius:var(--r-card);
+    padding:var(--sp-3) var(--sp-4);
+    margin-bottom:var(--sp-2);
+  }
+  .card:last-of-type{margin-bottom:0}
+
+  .card-head{
+    display:flex;align-items:center;justify-content:space-between;
+    gap:var(--sp-3);margin-bottom:var(--sp-2);
+  }
+  .card-title{font-size:var(--fs-md);font-weight:600;color:var(--text)}
+  .card-note{font-size:var(--fs-xs);color:var(--text-muted);line-height:1.5}
+
+  /* 一行两列：标签左、控件右 */
+  .field{
+    display:flex;align-items:center;justify-content:space-between;
+    gap:var(--sp-4);min-height:40px;
+  }
+  .field + .field{border-top:1px solid var(--line)}
+  .field-label{font-size:var(--fs-sm);color:var(--text-2)}
+  .field-label small{
+    display:block;font-size:var(--fs-xs);color:var(--text-muted);margin-top:2px;
+  }
+
+  /* 时间输入：自绘数字块，替代 DateTimePicker */
+  .timepick{
+    display:flex;align-items:center;gap:3px;
+    padding:var(--sp-1);
+    border-radius:var(--r-ctl);
+    background:var(--surface-sunk);
+    border:1px solid rgba(255,255,255,.05);
+    flex:0 0 auto;
+  }
+  .unit{display:flex;align-items:center;gap:2px}
+  .num{
+    width:34px;height:34px;display:grid;place-items:center;
+    font-family:var(--font-num);font-size:var(--fs-md);
+    font-variant-numeric:tabular-nums;
+    border-radius:5px;cursor:default;
+    transition:background var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  }
+  .num:focus-visible,.num.is-active{
+    background:rgba(255,255,255,.10);
+    box-shadow:inset 0 0 0 1px var(--accent-line);
+    outline:none;
+  }
+  .unit .u{
+    font-size:var(--fs-xs);color:var(--text-muted);
+    flex:0 0 auto;user-select:none;margin-right:1px;
+  }
+  .colon{
+    font-family:var(--font-num);font-size:var(--fs-md);
+    color:var(--text-muted);line-height:1;padding:0 2px;
+  }
+  .stepper{display:flex;gap:2px}
+  .stepper button{
+    width:24px;height:24px;border:0;border-radius:5px;
+    background:rgba(255,255,255,.06);color:var(--text-2);
+    display:grid;place-items:center;cursor:pointer;padding:0;
+    transition:background var(--dur) var(--ease), color var(--dur) var(--ease);
+  }
+  .stepper button:hover{background:rgba(255,255,255,.16);color:#fff}
+  .stepper button:active{background:rgba(255,255,255,.24)}
+  .stepper button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .stepper svg{width:9px;height:6px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+  .divider{height:1px;background:var(--line);margin:var(--sp-3) 0}
+
+  /* 亮度即时调节：滑条塞进右侧，省掉一整行 */
+  .bri-inline{display:flex;align-items:center;gap:var(--sp-2);flex:1;max-width:300px}
+  .bri-inline > .ic{width:16px;height:16px;stroke:var(--text-2);flex:0 0 16px}
+  .bri-inline .value{
+    width:42px;text-align:right;font-size:var(--fs-sm);font-weight:600;
+    font-variant-numeric:tabular-nums;flex:0 0 42px;
+  }
+
+  /* 状态条：替代原来的 "✓ 支持 DDC/CI" 纯文字 */
+  .status{
+    display:flex;align-items:center;gap:var(--sp-2);
+    margin-top:var(--sp-2);padding:6px var(--sp-3);
+    border-radius:var(--r-ctl);
+    background:rgba(76,184,144,.10);
+    border:1px solid rgba(76,184,144,.28);
+    font-size:var(--fs-xs);color:#8fe0c1;
+    line-height:1.5;
+  }
+  .status .ic{width:13px;height:13px;stroke:#8fe0c1}
+
+  /* 两组亮度数值 */
+  .pair{display:flex;align-items:center;gap:var(--sp-2)}
+  .pair .k{font-size:var(--fs-xs);color:var(--text-muted);white-space:nowrap}
+  .pair .v{
+    min-width:52px;text-align:center;
+    font-family:var(--font-num);font-size:var(--fs-sm);
+    font-variant-numeric:tabular-nums;
+    padding:5px 8px;border-radius:var(--r-chip);
+    background:var(--surface-sunk);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);
+  }
+
+  /* 底栏 */
+  .footbar{
+    display:flex;align-items:center;gap:var(--sp-2);
+    padding:var(--sp-2) var(--sp-5);
+    background:rgba(0,0,0,.18);
+    border-top:1px solid var(--line);
+  }
+  .footbar .hint{
+    font-size:var(--fs-xs);color:var(--text-muted);
+    margin-right:auto;line-height:1.4;
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a6.9 6.9 0 0 0 11.1 11.1Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></symbol>
+    <symbol id="i-up" viewBox="0 0 10 6"><path d="M1 5L5 1l4 4"/></symbol>
+    <symbol id="i-down" viewBox="0 0 10 6"><path d="M1 1l4 4 4-4"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8.5 20h7"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v7"/><path d="M7.8 6.6a7 7 0 1 0 8.4 0"/></symbol>
+  </defs>
+</svg>
+
+<div class="stage desktop">
+
+  <aside class="spec">
+    <p class="eyebrow">Theme Switcher · 设置窗口</p>
+    <h1>和浮层同一套视觉</h1>
+    <p class="lede">原来 480×560 里用绝对坐标摆了 6 个散块，125% 缩放下会错位。现在改成四张卡片，纵向流式排列。</p>
+    <ul>
+      <li><span class="dot"></span><span><b>逻辑顺序修正</b>：“自动切换”开关回到时段卡片<b>上面</b> —— 先决定要不要自动，再决定几点。</span></li>
+      <li><span class="dot"></span><span><b>时间用自绘数字块</b>，不用 DateTimePicker —— 深色模式下不会冒出白色系统控件。</span></li>
+      <li><span class="dot"></span><span><b>探测结果做成状态条</b>，替代原来那行带 ✓ / ✗ 的白字。</span></li>
+    </ul>
+  </aside>
+
+  <div class="win" role="dialog" aria-label="Theme Switcher 设置">
+
+    <div class="titlebar">
+      <svg class="ic"><use href="#i-moon"/></svg>
+      <span>主题与亮度</span>
+      <div class="spacer"></div>
+      <span class="placeholder" aria-hidden="true"><svg class="ic"><use href="#i-x"/></svg></span>
+    </div>
+
+    <div class="content">
+      <h2 class="page-title">Theme Switcher 设置</h2>
+      <p class="page-sub">当前主题：深色 · 22:14</p>
+
+      <!-- 卡片 1：自动切换 -->
+      <section class="card">
+        <div class="row">
+          <div class="field-label">按时间自动切换主题
+            <small>关掉后只能从托盘手动切换</small>
+          </div>
+          <span class="switch on" role="switch" aria-checked="true" tabindex="0"></span>
+        </div>
+      </section>
+
+      <!-- 卡片 2：时段 -->
+      <section class="card">
+        <div class="card-head">
+          <span class="card-title">浅色时段</span>
+          <span class="card-note">其余时间自动为深色</span>
+        </div>
+
+        <div class="field">
+          <span class="field-label">开始</span>
+          <div class="timepick">
+            <div class="unit">
+              <span class="num is-active" tabindex="0">08</span>
+              <span class="u">时</span>
+              <div class="stepper">
+                <button aria-label="小时增加"><svg class="ic"><use href="#i-up"/></svg></button>
+                <button aria-label="小时减少"><svg class="ic"><use href="#i-down"/></svg></button>
+              </div>
+            </div>
+            <span class="colon">:</span>
+            <div class="unit">
+              <span class="num" tabindex="0">00</span>
+              <span class="u">分</span>
+              <div class="stepper">
+                <button aria-label="分钟增加"><svg class="ic"><use href="#i-up"/></svg></button>
+                <button aria-label="分钟减少"><svg class="ic"><use href="#i-down"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="field-label">结束</span>
+          <div class="timepick">
+            <div class="unit">
+              <span class="num is-active" tabindex="0">18</span>
+              <span class="u">时</span>
+              <div class="stepper">
+                <button aria-label="小时增加"><svg class="ic"><use href="#i-up"/></svg></button>
+                <button aria-label="小时减少"><svg class="ic"><use href="#i-down"/></svg></button>
+              </div>
+            </div>
+            <span class="colon">:</span>
+            <div class="unit">
+              <span class="num" tabindex="0">00</span>
+              <span class="u">分</span>
+              <div class="stepper">
+                <button aria-label="分钟增加"><svg class="ic"><use href="#i-up"/></svg></button>
+                <button aria-label="分钟减少"><svg class="ic"><use href="#i-down"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 卡片 3：亮度 -->
+      <section class="card">
+        <div class="card-head">
+          <span class="card-title">屏幕亮度</span>
+          <span class="card-note">DELL U2723QE · DDC/CI</span>
+        </div>
+
+        <div class="field">
+          <span class="field-label">即时调节</span>
+          <div class="bri-inline">
+            <svg class="ic"><use href="#i-sun"/></svg>
+            <div class="slider"><div class="track"><div class="fill"></div><div class="thumb" style="left:72%"></div></div></div>
+            <span class="value">72%</span>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field-label">切换主题时联动调节亮度
+            <small>深色降一点，刺眼感会小很多</small>
+          </div>
+          <span class="switch on" role="switch" aria-checked="true" tabindex="0"></span>
+        </div>
+
+        <div class="field">
+          <span class="field-label">深色 / 浅色亮度</span>
+          <div class="pair">
+            <span class="v">60%</span>
+            <span class="k">/</span>
+            <span class="v">100%</span>
+          </div>
+        </div>
+
+        <div class="status">
+          <svg class="ic"><use href="#i-check"/></svg>
+          <span>已连接外接显示器，支持 DDC/CI 硬件调光</span>
+        </div>
+      </section>
+
+      <!-- 卡片 4：启动 -->
+      <section class="card">
+        <div class="row">
+          <div class="field-label">开机自启动
+            <small>登录后自动进入托盘，不弹窗</small>
+          </div>
+          <span class="switch on" role="switch" aria-checked="true" tabindex="0"></span>
+        </div>
+      </section>
+    </div>
+
+    <div class="footbar">
+      <span class="hint">修改立即生效，无需重启</span>
+      <a class="btn btn-secondary" href="panel.html">取消</a>
+      <button class="btn btn-primary">保存</button>
+    </div>
+
+  </div>
+</div>
+</body>
+</html>

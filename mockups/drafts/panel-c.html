@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-panel="split">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="web">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方向 C · 分栏清单</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  /* =========================================================
+     方向 C 的配色覆盖：炭黑 + 暖陶红
+     原版蓝、B 版薄荷绿，这一版用暖调，避免三个方向撞色。
+     版式也换了骨架：左侧竖排导航，右侧内容，不再是单列堆叠。
+     ========================================================= */
+  :root{
+    --bg:            #1a1715;
+    --surface:       #221e1b;
+    --surface-2:     #2b2622;
+    --surface-3:     #342e29;
+    --surface-hover: rgba(255,255,255,.05);
+    --surface-sunk:  rgba(0,0,0,.28);
+
+    --line:          rgba(255,244,232,.09);
+    --line-strong:   rgba(255,244,232,.16);
+
+    --text:          #f7f1e9;
+    --text-2:        #cec2b6;
+    --text-muted:    #a2968a;
+
+    --accent:        #e8834a;
+    --accent-hover:  #f09a68;
+    --accent-ink:    #2b1405;
+    --accent-strong: #f0955f;
+    --accent-soft:   rgba(232,131,74,.14);
+    --accent-line:   rgba(232,131,74,.34);
+
+    --warm:          #d9b356;
+    --warm-hover:    #e6c473;
+    --warm-strong:   #d9b356;
+    --warm-soft:     rgba(217,179,86,.13);
+    --warm-line:     rgba(217,179,86,.30);
+
+    --seg-active-bg: rgba(232,131,74,.20);
+    --seg-active-fg: #ffd9c2;
+    --track:         #43392f;
+    --switch-off:    #443a31;
+
+    --shadow-window: 0 32px 72px rgba(0,0,0,.62), 0 0 0 1px rgba(255,244,232,.10), inset 0 1px 0 rgba(255,244,232,.05);
+
+    --rail: 104px;
+  }
+
+  .desktop{width:1000px;height:720px}
+  .spec{position:absolute;left:44px;top:44px;width:296px}
+
+  /* ---------- 任务栏（背景） ---------- */
+  .taskbar{
+    position:absolute;left:0;right:0;bottom:0;height:48px;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:0 14px 0 16px;
+    background:rgba(22,19,17,.9);
+    border-top:1px solid rgba(255,244,232,.06);
+    backdrop-filter:blur(30px);
+  }
+  .apps{display:flex;gap:6px;margin-left:calc(50% - 108px)}
+  .app{
+    position:relative;width:30px;height:30px;border-radius:7px;
+    display:grid;place-items:center;
+    background:linear-gradient(150deg,rgba(255,244,232,.13),rgba(255,244,232,.03));
+    border:1px solid rgba(255,244,232,.06);
+  }
+  .app .ic{width:16px;height:16px;stroke:#d5c8bb}
+  .app.is-active::after{
+    content:"";position:absolute;bottom:-9px;width:14px;height:3px;
+    border-radius:2px;background:var(--accent);
+  }
+  .tray{display:flex;align-items:center;gap:14px}
+  .tray .ti{width:16px;height:16px;stroke:#c9bcaf}
+  .tray-badge{
+    width:20px;height:20px;border-radius:5px;display:grid;place-items:center;
+    background:var(--accent-soft);border:1px solid var(--accent-line);
+  }
+  .tray-badge .ic{width:12px;height:12px;stroke:var(--accent)}
+  .clock{
+    font-size:var(--fs-xs);line-height:1.35;color:#f0e8df;
+    text-align:right;font-variant-numeric:tabular-nums;
+  }
+
+  /* ---------- 浮层：左右分栏 ---------- */
+  .flyout{
+    position:absolute;right:20px;bottom:60px;width:400px;
+    display:grid;grid-template-columns:var(--rail) 1fr;
+    border-radius:16px;
+    background:var(--surface);
+    border:1px solid var(--line-strong);
+    box-shadow:var(--shadow-window);
+    overflow:hidden;
+  }
+
+  /* ---- 左栏：竖向导航 ---- */
+  .rail{
+    display:flex;flex-direction:column;
+    background:var(--surface-2);
+    border-right:1px solid var(--line);
+    padding:var(--sp-3) 0 var(--sp-2);
+  }
+  .rail-brand{
+    display:flex;align-items:center;gap:6px;
+    padding:0 var(--sp-3) var(--sp-3);
+    font-size:var(--fs-xs);font-weight:600;color:var(--text-2);
+    letter-spacing:.01em;
+  }
+  .rail-brand .ic{width:14px;height:14px;stroke:var(--accent)}
+
+  .rail-nav{display:flex;flex-direction:column;gap:2px;padding:0 6px}
+  .rail-item{
+    display:flex;align-items:center;gap:7px;
+    padding:8px;border-radius:var(--r-ctl);
+    border:0;background:transparent;
+    font-family:inherit;font-size:var(--fs-xs);color:var(--text-muted);
+    cursor:pointer;text-align:left;line-height:1.3;
+    transition:background var(--dur) var(--ease), color var(--dur) var(--ease);
+  }
+  .rail-item:hover{background:var(--surface-hover);color:var(--text-2)}
+  .rail-item[aria-selected="true"]{
+    background:var(--accent-soft);color:var(--accent-strong);font-weight:600;
+  }
+  .rail-item .ic{width:14px;height:14px;stroke:currentColor}
+
+  .rail-foot{
+    margin-top:auto;padding:var(--sp-2) 6px 0;
+    display:flex;flex-direction:column;gap:2px;
+  }
+  .rail-link{
+    padding:7px 8px;border:0;border-radius:var(--r-ctl);
+    background:transparent;color:var(--text-muted);
+    font-family:inherit;font-size:var(--fs-xs);cursor:pointer;text-align:left;
+  }
+  .rail-link:hover{background:var(--surface-hover);color:var(--text-2)}
+
+  /* ---- 右栏：内容 ---- */
+  .pane{padding:var(--sp-4);min-width:0}
+  .pane-head{
+    display:flex;align-items:flex-start;justify-content:space-between;
+    gap:var(--sp-3);margin-bottom:var(--sp-4);
+  }
+  .pane-time{
+    font-family:var(--font-num);font-size:32px;font-weight:600;
+    letter-spacing:-.03em;line-height:1;
+    font-variant-numeric:tabular-nums;
+  }
+  .pane-date{
+    font-size:var(--fs-xs);color:var(--text-muted);
+    margin-top:5px;font-variant-numeric:tabular-nums;
+  }
+  .state-chip{
+    display:inline-flex;align-items:center;gap:5px;
+    font-size:var(--fs-xs);font-weight:600;
+    padding:4px 9px;border-radius:var(--r-chip);
+    background:var(--accent-soft);color:var(--accent-strong);
+    border:1px solid var(--accent-line);white-space:nowrap;
+    transition:background var(--dur) var(--ease), color var(--dur) var(--ease);
+  }
+  .state-chip.is-light{
+    background:var(--warm-soft);color:var(--warm-strong);border-color:var(--warm-line);
+  }
+
+  /* 清单式时段行 —— 不做图形化，用清晰的行 */
+  .timeline-list{display:flex;flex-direction:column;margin-bottom:var(--sp-4)}
+  .tl-row{
+    display:grid;grid-template-columns:14px 1fr auto;
+    align-items:center;gap:var(--sp-2);
+    padding:9px 0;
+    border-bottom:1px solid var(--line);
+    font-size:var(--fs-xs);
+  }
+  .tl-row:last-child{border-bottom:0}
+  .tl-mark{
+    width:7px;height:7px;border-radius:50%;
+    background:var(--surface-3);justify-self:center;
+  }
+  .tl-row.is-light .tl-mark{background:var(--warm)}
+  .tl-row.is-now .tl-mark{
+    background:var(--accent);
+    box-shadow:0 0 0 3px var(--accent-soft);
+  }
+  .tl-k{color:var(--text-2);line-height:1.35}
+  .tl-k b{color:var(--text);font-weight:600}
+  .tl-v{
+    font-family:var(--font-num);font-size:var(--fs-sm);
+    font-variant-numeric:tabular-nums;color:var(--text-2);
+    white-space:nowrap;
+  }
+  .tl-row.is-now .tl-v{color:var(--accent-strong);font-weight:600}
+
+  /* 时段调节：两个可拖动的时间胶囊 */
+  .range-edit{
+    display:flex;align-items:center;gap:var(--sp-2);
+    padding:var(--sp-3);border-radius:var(--r-ctl);
+    background:var(--surface-2);
+    border:1px solid var(--line);
+    margin-bottom:var(--sp-3);
+  }
+  .time-pill{
+    flex:1;display:flex;flex-direction:column;gap:2px;
+    padding:7px 10px;border-radius:var(--r-chip);
+    background:var(--surface-sunk);
+    border:1px solid var(--line);
+    cursor:ns-resize;outline:none;
+    transition:border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+  }
+  .time-pill:hover{border-color:var(--warm-line);background:var(--warm-soft)}
+  .time-pill:focus-visible{border-color:var(--accent);background:var(--accent-soft)}
+  .tp-k{font-size:var(--fs-xs);color:var(--text-muted);line-height:1.2}
+  .tp-v{
+    font-family:var(--font-num);font-size:var(--fs-md);font-weight:600;
+    font-variant-numeric:tabular-nums;line-height:1.2;color:var(--text);
+  }
+  .range-arrow{font-size:var(--fs-xs);color:var(--text-muted);flex:0 0 auto}
+
+  .segmented{margin-bottom:var(--sp-3)}
+
+  .brightness{
+    display:flex;align-items:center;gap:var(--sp-2);
+    padding-bottom:var(--sp-3);
+  }
+  .brightness > .ic{width:16px;height:16px;stroke:var(--text-2)}
+  .brightness .value{
+    width:40px;text-align:right;font-size:var(--fs-xs);font-weight:600;
+    font-variant-numeric:tabular-nums;
+  }
+
+  .rows{border-top:1px solid var(--line)}
+  .rows .row{padding:9px 0;min-height:0;font-size:var(--fs-xs)}
+  .rows .row + .row{border-top:1px solid var(--line)}
+  .row-main{display:flex;flex-direction:column;gap:1px;min-width:0}
+  .row-main small{font-size:var(--fs-xs);color:var(--text-muted);line-height:1.35}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a6.9 6.9 0 0 0 11.1 11.1Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h4l2 2.5h7A1.5 1.5 0 0 1 19 11v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 18Z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 12.5c0 3.6-3.6 6.5-8 6.5-1 0-2-.15-2.9-.42L5 20l1.1-3.2A6.2 6.2 0 0 1 4 12.5C4 8.9 7.6 6 12 6s8 2.9 8 6.5Z"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 8.8a14 14 0 0 1 19 0M5.8 12.2a9 9 0 0 1 12.4 0M9.1 15.6a4 4 0 0 1 5.8 0"/><circle cx="12" cy="19" r=".8" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5h3l4-3.2v11.4l-4-3.2H4Z"/><path d="M15 9.2a4 4 0 0 1 0 5.6"/></symbol>
+    <symbol id="i-battery" viewBox="0 0 24 24"><rect x="3" y="8" width="15" height="8" rx="2"/><path d="M21 11v2"/><rect x="5" y="10" width="9" height="4" rx="1" fill="currentColor" stroke="none"/></symbol>
+  </defs>
+</svg>
+
+<div class="stage desktop">
+
+  <aside class="spec">
+    <p class="eyebrow">方向 C · 分栏清单</p>
+    <h1>没有图，只有清楚的清单</h1>
+    <p class="lede">前两版都在画时间。这一版干脆不画——左栏导航、右栏内容，用几行文字把一天讲清楚。炭黑 + 陶红。</p>
+    <ul>
+      <li><span class="dot"></span><span><b>左栏是模式入口</b>：浅色 / 自动 / 深色竖排，替代横向分段控件。</span></li>
+      <li><span class="dot"></span><span><b>时间用行来表达</b>：08:00 切浅色 / 18:00 切深色 / 现在，当前那条用陶红圆点标出。</span></li>
+      <li><span class="dot"></span><span><b>时段直接改</b>：两个时间胶囊，上下拖动或方向键调整，不走图形交互。</span></li>
+    </ul>
+  </aside>
+
+  <div class="taskbar">
+    <div class="apps">
+      <div class="app is-active"><svg class="ic"><use href="#i-grid"/></svg></div>
+      <div class="app"><svg class="ic"><use href="#i-folder"/></svg></div>
+      <div class="app"><svg class="ic"><use href="#i-chat"/></svg></div>
+    </div>
+    <div class="tray">
+      <div class="tray-badge"><svg class="ic"><use href="#i-moon"/></svg></div>
+      <svg class="ic ti"><use href="#i-wifi"/></svg>
+      <svg class="ic ti"><use href="#i-volume"/></svg>
+      <svg class="ic ti"><use href="#i-battery"/></svg>
+      <div class="clock">22:14<br>2026/11/4</div>
+    </div>
+  </div>
+
+  <section class="flyout" role="dialog" aria-label="Theme Switcher 面板">
+    <div class="rail">
+      <div class="rail-brand">
+        <svg class="ic"><use href="#i-moon"/></svg>
+        <span>Theme</span>
+      </div>
+
+      <div class="rail-nav" role="tablist" aria-label="主题模式">
+        <button class="rail-item" role="tab" aria-selected="false">
+          <svg class="ic"><use href="#i-sun"/></svg><span>浅色</span>
+        </button>
+        <button class="rail-item" role="tab" aria-selected="true">
+          <svg class="ic"><use href="#i-clock"/></svg><span>自动</span>
+        </button>
+        <button class="rail-item" role="tab" aria-selected="false">
+          <svg class="ic"><use href="#i-moon"/></svg><span>深色</span>
+        </button>
+      </div>
+
+      <div class="rail-foot">
+        <button class="rail-link">设置…</button>
+        <button class="rail-link">退出</button>
+      </div>
+    </div>
+
+    <div class="pane">
+      <div class="pane-head">
+        <div>
+          <div class="pane-time">22:14</div>
+          <div class="pane-date">11 月 4 日 · 周二</div>
+        </div>
+        <span class="state-chip" id="chip">深色</span>
+      </div>
+
+      <div class="timeline-list">
+        <div class="tl-row is-light">
+          <span class="tl-mark"></span>
+          <span class="tl-k">切为 <b>浅色</b></span>
+          <span class="tl-v" id="rowStart">08:00</span>
+        </div>
+        <div class="tl-row">
+          <span class="tl-mark"></span>
+          <span class="tl-k">切为 <b>深色</b></span>
+          <span class="tl-v" id="rowEnd">18:00</span>
+        </div>
+        <div class="tl-row is-now">
+          <span class="tl-mark"></span>
+          <span class="tl-k">现在 · <b id="nowState">深色</b></span>
+          <span class="tl-v" id="nextAt">08:00 切换</span>
+        </div>
+      </div>
+
+      <div class="range-edit">
+        <span class="time-pill" id="pillStart" tabindex="0" role="slider"
+              aria-label="浅色时段开始" aria-valuemin="0" aria-valuemax="1439" aria-valuenow="480">
+          <span class="tp-k">浅色开始</span>
+          <span class="tp-v" id="vStart">08:00</span>
+        </span>
+        <span class="range-arrow">→</span>
+        <span class="time-pill" id="pillEnd" tabindex="0" role="slider"
+              aria-label="浅色时段结束" aria-valuemin="1" aria-valuemax="1440" aria-valuenow="1080">
+          <span class="tp-k">浅色结束</span>
+          <span class="tp-v" id="vEnd">18:00</span>
+        </span>
+      </div>
+
+      <div class="brightness">
+        <svg class="ic"><use href="#i-sun"/></svg>
+        <div class="slider"><div class="track"><div class="fill"></div><div class="thumb" style="left:72%"></div></div></div>
+        <span class="value">72%</span>
+      </div>
+
+      <div class="rows">
+        <div class="row">
+          <div class="row-main">
+            <span>开机自启动</span>
+            <small>登录后进入托盘</small>
+          </div>
+          <span class="switch on" role="switch" aria-checked="true" tabindex="0"></span>
+        </div>
+        <div class="row">
+          <div class="row-main">
+            <span>切换主题时联动亮度</span>
+            <small>深色 60% · 浅色 100%</small>
+          </div>
+          <span class="switch on" role="switch" aria-checked="true" tabindex="0"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var SNAP = 15, MIN_GAP = 60;
+  var NOW = 22 * 60 + 14;
+
+  var chip   = document.getElementById('chip');
+  var nowSt  = document.getElementById('nowState');
+  var nextAt = document.getElementById('nextAt');
+  var vStart = document.getElementById('vStart');
+  var vEnd   = document.getElementById('vEnd');
+  var rStart = document.getElementById('rowStart');
+  var rEnd   = document.getElementById('rowEnd');
+  var pStart = document.getElementById('pillStart');
+  var pEnd   = document.getElementById('pillEnd');
+
+  var start = 8 * 60, end = 18 * 60;
+
+  function fmt(m) {
+    m = ((m % 1440) + 1440) % 1440;
+    var h = Math.floor(m / 60), mm = m % 60;
+    return (h < 10 ? '0' : '') + h + ':' + (mm < 10 ? '0' : '') + mm;
+  }
+
+  function render() {
+    var light = NOW >= start && NOW < end;
+    chip.textContent = light ? '浅色' : '深色';
+    chip.classList.toggle('is-light', light);
+    nowSt.textContent = light ? '浅色' : '深色';
+    nextAt.textContent = fmt(light ? end : start) + ' 切换';
+    vStart.textContent = fmt(start);
+    vEnd.textContent = fmt(end);
+    rStart.textContent = fmt(start);
+    rEnd.textContent = fmt(end);
+    pStart.setAttribute('aria-valuenow', start);
+    pEnd.setAttribute('aria-valuenow', end);
+    pStart.setAttribute('aria-valuetext', fmt(start));
+    pEnd.setAttribute('aria-valuetext', fmt(end));
+  }
+
+  // 上下拖动改时间；方向键也可调
+  function bindPill(el, which) {
+    var acc = 0;
+
+    el.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      el.focus({ preventScroll: true });
+      acc = 0;
+      var y0 = e.clientY;
+
+      function move(ev) {
+        var steps = Math.trunc((y0 - ev.clientY) / 6);   // 6px 一格，上拖增加
+        var target = steps * SNAP;
+        if (target !== acc) {
+          var delta = target - acc;
+          acc = target;
+          if (which === 'start') {
+            start = Math.max(0, Math.min(start + delta, end - MIN_GAP));
+          } else {
+            end = Math.min(1440, Math.max(end + delta, start + MIN_GAP));
+          }
+          render();
+        }
+      }
+      function up() {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+      }
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+
+    el.addEventListener('keydown', function (e) {
+      var step = e.shiftKey ? 60 : SNAP, d = 0;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') d = step;
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') d = -step;
+      else return;
+      e.preventDefault();
+      if (which === 'start') start = Math.max(0, Math.min(start + d, end - MIN_GAP));
+      else end = Math.min(1440, Math.max(end + d, start + MIN_GAP));
+      render();
+    });
+  }
+
+  bindPill(pStart, 'start');
+  bindPill(pEnd, 'end');
+  render();
+})();
+</script>
+</body>
+</html>

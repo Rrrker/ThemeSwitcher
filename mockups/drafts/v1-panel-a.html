@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="web">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方向 A · 系统直系</title>
+<style>
+  :root{
+    --panel:#252830;
+    --panel-2:#2e323b;
+    --line:rgba(255,255,255,.10);
+    --line-strong:rgba(255,255,255,.16);
+    --text:#f3f4f6;
+    --muted:#a9aeb8;
+    --accent:#60cdff;
+    --accent-ink:#06212b;
+    --band-light:#dfe8f4;
+    --band-dark:#343a45;
+    --r-lg:14px;
+    --r-md:8px;
+    --r-pill:999px;
+    --font:"Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    font-family:var(--font);
+    -webkit-font-smoothing:antialiased;
+    background:#070b11;
+    color:var(--text);
+  }
+  .desktop{
+    position:relative;
+    width:1000px;height:720px;
+    overflow:hidden;
+    background:
+      radial-gradient(1100px 620px at 76% 14%, rgba(56,108,178,.42), transparent 62%),
+      radial-gradient(820px 560px at 12% 88%, rgba(20,70,108,.45), transparent 66%),
+      radial-gradient(600px 420px at 52% 46%, rgba(96,120,150,.10), transparent 70%),
+      linear-gradient(158deg,#0a1018 0%,#0d1826 52%,#070c12 100%);
+  }
+  .desktop::after{
+    content:"";position:absolute;inset:0;
+    background:radial-gradient(120% 90% at 50% 40%, transparent 40%, rgba(0,0,0,.45) 100%);
+    pointer-events:none;
+  }
+
+  /* ---------- 设计说明卡 ---------- */
+  .spec{
+    position:absolute;left:40px;top:40px;width:308px;
+    padding:22px 22px 20px;
+    border-radius:16px;
+    background:rgba(14,18,25,.86);
+    border:1px solid rgba(255,255,255,.09);
+    box-shadow:0 18px 48px rgba(0,0,0,.45);
+    backdrop-filter:blur(14px);
+  }
+  .spec .eyebrow{
+    font-size:12px;letter-spacing:.09em;text-transform:uppercase;
+    color:#8fa4bb;margin-bottom:10px;
+  }
+  .spec h1{font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
+  .spec .lede{font-size:13px;line-height:1.65;color:#b7c1cd;margin-top:8px}
+  .spec ul{list-style:none;margin-top:16px;display:flex;flex-direction:column;gap:10px}
+  .spec li{display:flex;gap:9px;font-size:13px;line-height:1.55;color:#d3dae2}
+  .spec li b{font-weight:600;color:#fff}
+  .spec .dot{
+    flex:0 0 6px;width:6px;height:6px;border-radius:50%;
+    background:var(--accent);margin-top:7px;
+  }
+
+  /* ---------- 任务栏 ---------- */
+  .taskbar{
+    position:absolute;left:0;right:0;bottom:0;height:48px;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:0 14px 0 16px;
+    background:rgba(19,22,29,.88);
+    border-top:1px solid rgba(255,255,255,.07);
+    backdrop-filter:blur(30px);
+  }
+  .apps{display:flex;gap:6px;margin-left:calc(50% - 108px)}
+  .app{
+    width:30px;height:30px;border-radius:7px;
+    display:grid;place-items:center;
+    background:linear-gradient(150deg,rgba(255,255,255,.14),rgba(255,255,255,.04));
+    border:1px solid rgba(255,255,255,.07);
+  }
+  .app svg{width:16px;height:16px;stroke:#c8d2dd;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .app.is-active{background:rgba(255,255,255,.09)}
+  .app.is-active::after{
+    content:"";position:absolute;margin-top:34px;width:14px;height:3px;border-radius:2px;background:var(--accent);
+  }
+  .tray{display:flex;align-items:center;gap:14px}
+  .tray .ti{width:16px;height:16px;stroke:#c3ccd6;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .tray-badge{
+    width:20px;height:20px;border-radius:5px;display:grid;place-items:center;
+    background:rgba(96,205,255,.16);border:1px solid rgba(96,205,255,.38);
+  }
+  .tray-badge svg{width:12px;height:12px;stroke:var(--accent);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .clock{font-size:12px;line-height:1.35;color:#e7ebef;text-align:right;font-variant-numeric:tabular-nums}
+
+  /* ---------- 浮层 ---------- */
+  .flyout{
+    position:absolute;right:16px;bottom:60px;width:360px;
+    padding:14px 16px 12px;
+    border-radius:var(--r-lg);
+    background:linear-gradient(180deg,rgba(43,46,55,.97),rgba(35,38,46,.98));
+    border:1px solid var(--line-strong);
+    box-shadow:0 28px 64px rgba(0,0,0,.62),0 2px 10px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .fly-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+  .fly-title{display:flex;align-items:center;gap:8px;font-size:13px;color:#c9d1da;letter-spacing:.01em}
+  .fly-title svg{width:16px;height:16px;stroke:var(--accent);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .icon-btn{
+    width:32px;height:32px;border:0;border-radius:6px;background:transparent;
+    display:grid;place-items:center;cursor:pointer;color:#b3bcc6;
+  }
+  .icon-btn:hover{background:rgba(255,255,255,.08);color:#fff}
+  .icon-btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round}
+
+  .state{padding:6px 0 14px}
+  .state-value{font-size:28px;font-weight:600;letter-spacing:-.02em;line-height:1.15}
+  .state-sub{font-size:12px;color:var(--muted);margin-top:5px;font-variant-numeric:tabular-nums}
+
+  .segmented{
+    display:grid;grid-template-columns:repeat(3,1fr);gap:2px;
+    padding:3px;border-radius:9px;background:rgba(0,0,0,.28);
+    border:1px solid rgba(255,255,255,.05);
+  }
+  .seg{
+    height:34px;border:0;border-radius:7px;background:transparent;
+    color:#b9c2cc;font-size:13px;font-family:inherit;cursor:pointer;
+    transition:background .18s cubic-bezier(.2,.8,.2,1),color .18s;line-height:1;
+  }
+  .seg:hover{background:rgba(255,255,255,.05);color:#e6ebf0}
+  .seg[aria-selected="true"]{background:rgba(255,255,255,.15);color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px rgba(255,255,255,.10)}
+
+  .block{padding:16px 0 4px}
+  .block-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px}
+  .block-head span:first-child{font-size:13px;color:#c6cfd8}
+  .block-meta{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+
+  .timeline{position:relative;height:34px;display:flex;align-items:center}
+  .tl-track{
+    position:relative;width:100%;height:10px;border-radius:5px;
+    background:linear-gradient(90deg,
+      var(--band-dark) 0 33.333%,
+      var(--band-light) 33.333% 75%,
+      var(--band-dark) 75% 100%);
+    box-shadow:inset 0 1px 2px rgba(0,0,0,.35);
+  }
+  .handle{
+    position:absolute;top:50%;width:16px;height:16px;border-radius:50%;
+    background:#fff;border:1px solid rgba(0,0,0,.25);
+    box-shadow:0 2px 6px rgba(0,0,0,.45);
+    transform:translate(-50%,-50%);cursor:ew-resize;
+  }
+  .handle::after{
+    content:"";position:absolute;inset:5px;border-radius:50%;background:#8d949e;
+  }
+  .now{
+    position:absolute;top:50%;width:2px;height:22px;border-radius:1px;
+    background:var(--accent);transform:translate(-50%,-50%);
+    box-shadow:0 0 0 1px rgba(6,33,43,.5);
+  }
+  .now::before{
+    content:"";position:absolute;left:50%;top:-5px;width:6px;height:6px;border-radius:50%;
+    background:var(--accent);transform:translateX(-50%);
+  }
+  .ticks{
+    display:flex;justify-content:space-between;
+    font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;
+    padding:0 1px;letter-spacing:.02em;
+  }
+
+  .brightness{display:flex;align-items:center;gap:12px;padding:14px 0 6px}
+  .brightness svg{width:18px;height:18px;stroke:#cbd3dc;fill:none;stroke-width:1.7;stroke-linecap:round;flex:0 0 18px}
+  .slider{flex:1;height:24px;display:flex;align-items:center;cursor:pointer}
+  .track{position:relative;width:100%;height:4px;border-radius:2px;background:#4b515c}
+  .fill{position:absolute;left:0;top:0;height:4px;width:72%;border-radius:2px;background:var(--accent)}
+  .thumb{
+    position:absolute;left:72%;top:50%;width:14px;height:14px;border-radius:50%;
+    background:#fff;transform:translate(-50%,-50%);
+    box-shadow:0 1px 4px rgba(0,0,0,.5);
+  }
+  .thumb::after{content:"";position:absolute;inset:4px;border-radius:50%;background:var(--accent)}
+  .value{
+    width:46px;text-align:right;font-size:13px;font-weight:600;color:#eef2f6;
+    font-variant-numeric:tabular-nums;
+  }
+
+  .rows{padding:6px 0 4px;border-top:1px solid var(--line);margin-top:8px}
+  .row{display:flex;align-items:center;justify-content:space-between;height:42px;font-size:13px;color:#d5dbe2}
+  .switch{
+    position:relative;width:40px;height:22px;border-radius:11px;background:#494f59;
+    border:1px solid rgba(0,0,0,.3);flex:0 0 40px;transition:background .18s;
+  }
+  .switch::after{
+    content:"";position:absolute;top:50%;left:3px;width:14px;height:14px;border-radius:50%;
+    background:#e9edf1;transform:translateY(-50%);transition:left .18s cubic-bezier(.2,.8,.2,1);
+  }
+  .switch.on{background:var(--accent);border-color:rgba(0,0,0,.16)}
+  .switch.on::after{left:21px;background:var(--accent-ink)}
+
+  .fly-foot{
+    display:flex;align-items:center;gap:4px;
+    padding-top:10px;border-top:1px solid var(--line);
+  }
+  .link{
+    height:34px;padding:0 12px;border:0;border-radius:6px;background:transparent;
+    color:#b9c2cc;font-size:13px;font-family:inherit;cursor:pointer;
+  }
+  .link:hover{background:rgba(255,255,255,.08);color:#fff}
+  .link.quit{margin-left:auto}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a6.9 6.9 0 0 0 11.1 11.1Z"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h4l2 2.5h7A1.5 1.5 0 0 1 19 11v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 18Z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 12.5c0 3.6-3.6 6.5-8 6.5-1 0-2-.15-2.9-.42L5 20l1.1-3.2A6.2 6.2 0 0 1 4 12.5C4 8.9 7.6 6 12 6s8 2.9 8 6.5Z"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 8.8a14 14 0 0 1 19 0M5.8 12.2a9 9 0 0 1 12.4 0M9.1 15.6a4 4 0 0 1 5.8 0"/><circle cx="12" cy="19" r=".8" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5h3l4-3.2v11.4l-4-3.2H4Z"/><path d="M15 9.2a4 4 0 0 1 0 5.6"/></symbol>
+    <symbol id="i-battery" viewBox="0 0 24 24"><rect x="3" y="8" width="15" height="8" rx="2"/><path d="M21 11v2"/><rect x="5" y="10" width="9" height="4" rx="1" fill="currentColor" stroke="none"/></symbol>
+  </defs>
+</svg>
+
+<div class="desktop">
+
+  <aside class="spec">
+    <p class="eyebrow">Theme Switcher · 托盘浮层</p>
+    <h1>方向 A · 系统直系</h1>
+    <p class="lede">贴着 Windows 11 自己的语言做：Mica 质感、系统强调色、分段控件。最稳，最不像“第三方小工具”。</p>
+    <ul>
+      <li><span class="dot"></span><span><b>三选一分段</b>替掉“复选框 + 两个菜单项”，一眼知道现在处在哪一档。</span></li>
+      <li><span class="dot"></span><span><b>24 小时色带</b>：浅色时段是亮条，两个手柄可拖，现在时刻用强调色游标标出。</span></li>
+      <li><span class="dot"></span><span><b>亮度横条</b>：4px 轨道 + 14px 圆点 + 右侧大数字，比原来 56px 宽的竖条好点得多。</span></li>
+    </ul>
+  </aside>
+
+  <div class="taskbar">
+    <div class="apps">
+      <div class="app is-active"><svg><use href="#i-grid"/></svg></div>
+      <div class="app"><svg><use href="#i-folder"/></svg></div>
+      <div class="app"><svg><use href="#i-chat"/></svg></div>
+    </div>
+    <div class="tray">
+      <div class="tray-badge"><svg><use href="#i-moon"/></svg></div>
+      <svg class="ti"><use href="#i-wifi"/></svg>
+      <svg class="ti"><use href="#i-volume"/></svg>
+      <svg class="ti"><use href="#i-battery"/></svg>
+      <div class="clock">22:14<br>2026/11/4</div>
+    </div>
+  </div>
+
+  <section class="flyout" role="dialog" aria-label="Theme Switcher 快捷面板">
+    <header class="fly-head">
+      <div class="fly-title">
+        <svg><use href="#i-moon"/></svg>
+        <span>Theme Switcher</span>
+      </div>
+      <button class="icon-btn" aria-label="关闭面板"><svg><use href="#i-x"/></svg></button>
+    </header>
+
+    <div class="state">
+      <p class="state-value">深色</p>
+      <p class="state-sub">22:14 · 明天 08:00 自动切回浅色</p>
+    </div>
+
+    <div class="segmented" role="tablist" aria-label="主题模式">
+      <button class="seg" role="tab" aria-selected="false">浅色</button>
+      <button class="seg" role="tab" aria-selected="true">自动</button>
+      <button class="seg" role="tab" aria-selected="false">深色</button>
+    </div>
+
+    <div class="block">
+      <div class="block-head">
+        <span>今日时段</span>
+        <span class="block-meta">08:00 – 18:00 浅色</span>
+      </div>
+      <div class="timeline">
+        <div class="tl-track">
+          <span class="handle" style="left:33.333%"></span>
+          <span class="handle" style="left:75%"></span>
+          <span class="now" style="left:92.6%"></span>
+        </div>
+      </div>
+      <div class="ticks"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+    </div>
+
+    <div class="brightness">
+      <svg><use href="#i-sun"/></svg>
+      <div class="slider"><div class="track"><div class="fill"></div><div class="thumb"></div></div></div>
+      <span class="value">72%</span>
+    </div>
+
+    <div class="rows">
+      <div class="row"><span>开机自启动</span><span class="switch on"></span></div>
+      <div class="row"><span>随主题调节亮度</span><span class="switch"></span></div>
+    </div>
+
+    <footer class="fly-foot">
+      <button class="link">设置</button>
+      <button class="link quit">退出</button>
+    </footer>
+  </section>
+
+</div>
+</body>
+</html>

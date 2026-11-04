@@ -1,0 +1,114 @@
+using System.Runtime.InteropServices;
+
+namespace ThemeSwitcher.Native;
+
+internal static class Win32
+{
+	public struct PhysicalMonitor
+	{
+		public nint hPhysicalMonitor;
+
+		[MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+		public string szPhysicalMonitorDescription;
+	}
+
+	public delegate bool MonitorEnumProc(nint hMonitor, nint hdcMonitor, nint lprcMonitor, nint dwData);
+
+	public struct RECT
+	{
+		public int Left;
+
+		public int Top;
+
+		public int Right;
+
+		public int Bottom;
+	}
+
+	public const string PersonalizeKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+
+	public const string AppsUseLightThemeValue = "AppsUseLightTheme";
+
+	public const string SystemUsesLightThemeValue = "SystemUsesLightTheme";
+
+	public const string RunKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+	public const int HWND_BROADCAST = 65535;
+
+	public const int WM_SETTINGCHANGE = 26;
+
+	public const uint SMTO_NORMAL = 0u;
+
+	public const uint SMTO_ABORTIFHUNG = 2u;
+
+	public const int WM_POWERBROADCAST = 536;
+
+	public const int PBT_APMRESUMESUSPEND = 6;
+
+	public const int PBT_APMRESUMEAUTOMATIC = 18;
+
+	public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+	public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+
+	public const int DWMWCP_DEFAULT = 0;
+
+	public const int DWMWCP_DONOTROUND = 1;
+
+	public const int DWMWCP_ROUND = 2;
+
+	public const int DWMWCP_ROUNDSMALL = 3;
+
+	[DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+	public static extern nint SendMessageTimeout(nint hWnd, uint Msg, nuint wParam, string lParam, uint fuFlags, uint uTimeout, out nuint lpdwResult);
+
+	[DllImport("user32.dll")]
+	public static extern bool EnumDisplayMonitors(nint hdc, nint lprcClip, MonitorEnumProc lpfnEnum, nint dwData);
+
+	[DllImport("dxva2.dll", SetLastError = true)]
+	public static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(nint hMonitor, out uint pdwNumberOfPhysicalMonitors);
+
+	[DllImport("dxva2.dll", SetLastError = true)]
+	public static extern bool GetPhysicalMonitorsFromHMONITOR(nint hMonitor, uint dwPhysicalMonitorArraySize, [Out] PhysicalMonitor[] pPhysicalMonitorArray);
+
+	[DllImport("dxva2.dll", SetLastError = true)]
+	public static extern bool GetMonitorBrightness(nint hMonitor, out uint pdwMinimumBrightness, out uint pdwCurrentBrightness, out uint pdwMaximumBrightness);
+
+	[DllImport("dxva2.dll", SetLastError = true)]
+	public static extern bool SetMonitorBrightness(nint hMonitor, uint dwNewBrightness);
+
+	[DllImport("dxva2.dll", SetLastError = true)]
+	public static extern bool DestroyPhysicalMonitors(uint dwPhysicalMonitorArraySize, [In] PhysicalMonitor[] pPhysicalMonitorArray);
+
+	[DllImport("dwmapi.dll")]
+	public static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
+
+	public static void ApplyRoundedCorners(nint hwnd)
+	{
+		int attrValue = 2;
+		DwmSetWindowAttribute(hwnd, 33, ref attrValue, 4);
+	}
+
+	public static void ApplyImmersiveDarkMode(nint hwnd, bool dark)
+	{
+		int attrValue = (dark ? 1 : 0);
+		if (DwmSetWindowAttribute(hwnd, 20, ref attrValue, 4) != 0)
+		{
+			DwmSetWindowAttribute(hwnd, 19, ref attrValue, 4);
+		}
+	}
+
+	[DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+	public static extern int SetWindowTheme(nint hwnd, string? pszSubAppName, string? pszSubIdList);
+
+	public static void ApplyControlDarkMode(nint hwnd, bool dark)
+	{
+		try
+		{
+			SetWindowTheme(hwnd, dark ? "DarkMode_Explorer" : "", null);
+		}
+		catch
+		{
+		}
+	}
+}
