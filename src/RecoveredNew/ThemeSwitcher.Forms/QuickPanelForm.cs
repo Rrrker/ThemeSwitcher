@@ -432,10 +432,15 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
             }
         }
 
-        using (var titleBrush = new SolidBrush(_tokens.Text2))
-        {
-            g.DrawString("Theme Switcher", _tokens.FontSmPt, titleBrush, PadX + 22, HeadTop + 5);
-        }
+        // 标题同样走 TextRenderer，和面板里所有 Label 用同一套文字渲染。
+        // 混用 GDI / GDI+ 会让同一屏的字重和边缘质感不一致。
+        TextRenderer.DrawText(
+            g,
+            "Theme Switcher",
+            _tokens.FontSmPt,
+            new Point(PadX + 22, HeadTop + 5),
+            _tokens.Text2,
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
 
         // 关闭按钮
         DrawCloseButton(g);
@@ -480,15 +485,31 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
             g.FillPath(b, path);
             g.DrawPath(p, path);
         }
-        using var fgBrush = new SolidBrush(fg);
-        var fmt = new StringFormat
-        {
-            Alignment = StringAlignment.Center,
-            LineAlignment = StringAlignment.Center
-        };
-        g.DrawString(_stateBadge.Text, _tokens.FontXsBoldPt, fgBrush,
-            new RectangleF(0, 0, _stateBadge.Width, _stateBadge.Height), fmt);
+        // 用 TextRenderer（GDI）而不是 Graphics.DrawString（GDI+）画文字。
+        // 原因：GDI+ 的小字号中文渲染很差——12px 的「浅色」会糊成一团，
+        // 而同一面板里其他文字都是 Label 控件（走 GDI），看着清晰，
+        // 于是这个徽标就成了全屏唯一发虚的地方。
+        // TextRenderer 用的是和原生控件相同的文字栈，带 ClearType，小字才立得住。
+        //
+        // 注意：居中标志（HorizontalCenter / VerticalCenter）必须配合矩形边界
+        // 才有意义。传 Point 的话它们会被忽略，文字从左上角开始画，
+        // 结果就是被徽标边缘裁掉。所以这里传整个徽标矩形，让它自己居中。
+        TextRenderer.DrawText(
+            g,
+            _stateBadge.Text,
+            _tokens.FontXsBoldPt,
+            new Rectangle(0, 0, _stateBadge.Width, _stateBadge.Height),
+            fg,
+            BadgeTextFlags);
     }
+
+    /// <summary>徽标文字的统一绘制标志：单行、不留边距、水平垂直都居中。</summary>
+    private const TextFormatFlags BadgeTextFlags =
+        TextFormatFlags.SingleLine |
+        TextFormatFlags.NoPadding |
+        TextFormatFlags.NoPrefix |
+        TextFormatFlags.HorizontalCenter |
+        TextFormatFlags.VerticalCenter;
 
     private void DrawCloseButton(Graphics g)
     {
