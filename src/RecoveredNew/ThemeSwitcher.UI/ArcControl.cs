@@ -167,6 +167,21 @@ public sealed class ArcControl : Control
         {
             DrawDragTip(g, _dragTextAt, _dragText);
         }
+
+        // ---- 键盘焦点 ----
+        // 弧线是 TabStop 的，而且支持方向键微调，但之前没有任何可见焦点反馈：
+        // 用键盘 Tab 到它时，用户完全看不出焦点在哪，等于键盘操作不可发现。
+        // 这里给两个手柄各套一圈焦点环，明确“现在可以用方向键调这一段”。
+        if (Focused)
+        {
+            using var focusPen = new Pen(Color.FromArgb(150, _tokens.Accent), 1.5f);
+            g.DrawEllipse(focusPen,
+                ps.X - HandleRadius - 3, ps.Y - HandleRadius - 3,
+                (HandleRadius + 3) * 2, (HandleRadius + 3) * 2);
+            g.DrawEllipse(focusPen,
+                pe.X - HandleRadius - 3, pe.Y - HandleRadius - 3,
+                (HandleRadius + 3) * 2, (HandleRadius + 3) * 2);
+        }
     }
 
     private void DrawTicks(Graphics g, RectangleF box)
