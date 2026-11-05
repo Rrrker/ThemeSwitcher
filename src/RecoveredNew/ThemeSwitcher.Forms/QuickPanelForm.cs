@@ -185,11 +185,17 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
 
         // 右上角“下次切换”：说明用小字、时间用大字，位置都从 y 起算，
         // 之前把说明固定在 HeadTop+34 导致和时刻重叠。
+        //
+        // 固定浅色 / 固定深色下这块没有意义：模式已经锁定，不存在“下次切换”。
+        // 原来它照样显示标题、数值是「—」，等于占着版面说一句空话。
+        // 这里直接隐掉整块，让右上角只在真正有下次切换时出现。
         const string nextCaption = "下次切换";
         Size capSize = TextRenderer.MeasureText(nextCaption, _tokens.FontXsPt);
         Size valSize = TextRenderer.MeasureText(GetNextSwitchText(), _tokens.FontLgPt);
         int blockW = Math.Max(capSize.Width, valSize.Width);
         int rightX = w - PadX - blockW;
+
+        bool showNext = _config.Mode == ThemeMode.Auto;
 
         _nextCaption.Text = nextCaption;
         _nextCaption.Font = _tokens.FontXsPt;
@@ -197,6 +203,7 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         _nextCaption.TextAlign = ContentAlignment.TopRight;
         _nextCaption.Location = new Point(rightX, y + 6);
         _nextCaption.Size = new Size(blockW, capSize.Height);
+        _nextCaption.Visible = showNext;
 
         _nextValue.Text = GetNextSwitchText();
         _nextValue.Font = _tokens.FontLgPt;
@@ -204,6 +211,7 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         _nextValue.TextAlign = ContentAlignment.TopRight;
         _nextValue.Location = new Point(rightX, y + 6 + capSize.Height + 2);
         _nextValue.Size = new Size(blockW, valSize.Height);
+        _nextValue.Visible = showNext;
 
         y += dateSize.Height + 10;
 
@@ -447,7 +455,7 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
             // 月亮（深色）/ 太阳（浅色）：直接画路径，不依赖字体图标。
             float cx = PadX + 8;
             float cy = HeadTop + 14;
-            if (_arc.IsNowLight)
+            if (ResolveLightNow())
             {
                 g.DrawEllipse(icon, cx - 4, cy - 4, 8, 8);
                 for (int i = 0; i < 8; i++)
@@ -507,7 +515,10 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
     {
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        bool lightNow = _arc.IsNowLight;
+
+        // 配色必须和徽章文字用同一个判断（见 ResolveLightNow），
+        // 否则固定模式下会出现「文字说浅色、配色却是深色的蓝」这种撕裂。
+        bool lightNow = ResolveLightNow();
         Color fill = lightNow ? _tokens.WarmSoft : _tokens.AccentSoft;
         Color line = lightNow ? _tokens.WarmLine : _tokens.AccentLine;
         Color fg = lightNow ? _tokens.WarmStrong : _tokens.AccentStrong;
@@ -651,9 +662,25 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         return ArcControl.FormatMinute(next);
     }
 
+    /// <summary>
+    /// 此刻“生效的”主题是不是浅色。
+    ///
+    /// 三处都要用它：状态徽章文字、徽章配色、标题栏的太阳/月亮图标。
+    /// 早先各处都直接用 <c>_arc.IsNowLight</c>（只看时段），固定模式下就会
+    /// 出现「徽章说深色、副标题说已锁定为浅色」这种自相矛盾，而且和
+    /// 屏幕上真正的主题相反。
+    /// </summary>
+    private bool ResolveLightNow() => _config.Mode switch
+    {
+        ThemeMode.Light => true,
+        ThemeMode.Dark => false,
+        _ => _arc.IsNowLight
+    };
+
     private void UpdateStateText()
     {
-        bool lightNow = _arc.IsNowLight;
+        bool lightNow = ResolveLightNow();
+
         _stateBadge.Text = lightNow ? "浅色" : "深色";
         _stateBadge.Invalidate();
 
@@ -681,6 +708,11 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         _stateSub.Location = new Point(PadX + 56, _stateBadge.Top + 3);
 
         // 右上角“下次切换”的数值要跟着时段拖动一起变。
+        // 固定模式下这块整体隐藏，这里同步维护可见性，
+        // 免得用户在自动 ↔ 固定之间来回切换后，右上角残留旧的切换时刻。
+        bool showNext = _config.Mode == ThemeMode.Auto;
+        _nextCaption.Visible = showNext;
+        _nextValue.Visible = showNext;
         _nextValue.Text = GetNextSwitchText();
 
         // 底栏的时段摘要同样要跟随拖动实时更新，否则拖完松手前看到的还是旧值。

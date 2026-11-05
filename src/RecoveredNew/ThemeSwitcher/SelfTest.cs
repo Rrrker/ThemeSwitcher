@@ -33,6 +33,7 @@ internal static class SelfTest
         TestConfigMigration();
         TestPathsAreAbsolute();
         TestPanelAffordances();
+        TestFixedModeConsistency();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -275,6 +276,83 @@ internal static class SelfTest
         Check("底栏显示浅色时段起止", ContainsText(form2, "08:00") && ContainsText(form2, "18:00"));
     }
 
+    /// <summary>
+    /// 固定模式下，状态徽章必须和副标题说的是同一个主题。
+    ///
+    /// 这条来自一个真实缺陷：徽章原来一律用“按当前时刻本该是什么”（_arc.IsNowLight），
+    /// 而副标题用的是“已锁定为哪个模式”。于是在固定浅色、当前时刻又落在浅色时段外时，
+    /// 同一行会同时出现「深色」和「已锁定为浅色」，且与屏幕实际主题相反。
+    /// </summary>
+    private static void TestFixedModeConsistency()
+    {
+        Section("固定模式状态一致性");
+
+        // 把时段设成一个「现在肯定不在里面」的窗口，强制 IsNowLight 与实际锁定模式冲突。
+        int nowMinute = DateTime.Now.Hour * 60 + DateTime.Now.Minute;
+        int start = (nowMinute + 120) % 1440;
+        int end = (start + 240) % 1440;
+        if (end <= start)
+        {
+            // 跨零点时不适用于本用例，退回到一个明确不包含现在的窗口。
+            start = (nowMinute + 120) % 1440;
+            end = 1439;
+            if (end <= start)
+            {
+                start = 0;
+                end = Math.Max(60, nowMinute - 60);
+            }
+        }
+
+        var c = new Config
+        {
+            Mode = ThemeMode.Light,
+            LightStartMinutes = start,
+            LightEndMinutes = end
+        };
+        c.NormalizeRange();
+
+        using var form = new QuickPanelForm(c, forceDark: false);
+        form.Show();
+        Application.DoEvents();
+
+        var badge = FindControl<Label>(form, "浅色");
+        Check("固定浅色：徽章显示浅色（不随时段变成深色）", badge != null);
+        Check("固定浅色：副标题与徽章一致",
+            badge != null && ContainsText(form, "已锁定为浅色"));
+        Check("固定浅色：徽章不会同时出现深色", !ContainsText(form, "已锁定为深色"));
+
+        form.Hide();
+
+        // 固定深色：即便当前时刻落在浅色时段内，徽章也必须是深色。
+        var darkConfig = new Config
+        {
+            Mode = ThemeMode.Dark,
+            LightStartMinutes = 0,
+            LightEndMinutes = 1440
+        };
+        using var form2 = new QuickPanelForm(darkConfig, forceDark: false);
+        form2.Show();
+        Application.DoEvents();
+
+        var darkBadge = FindControl<Label>(form2, "深色");
+        Check("固定深色：徽章显示深色（不随时段变成浅色）", darkBadge != null);
+        Check("固定深色：副标题与徽章一致",
+            darkBadge != null && ContainsText(form2, "已锁定为深色"));
+
+        form2.Hide();
+
+        // 固定模式下不应该再出现「下次切换」——模式已锁定，没有下一次。
+        Check("固定模式隐藏下次切换标题", !ContainsVisibleText(form2, "下次切换"));
+
+        // 自动模式下该区块应恢复显示。
+        var autoConfig = new Config { Mode = ThemeMode.Auto };
+        using var form3 = new QuickPanelForm(autoConfig, forceDark: false);
+        form3.Show();
+        Application.DoEvents();
+        Check("自动模式显示下次切换标题", ContainsVisibleText(form3, "下次切换"));
+        form3.Hide();
+    }
+
     private static T? FindControl<T>(Control root, string text) where T : Control
     {
         foreach (Control child in root.Controls)
@@ -302,6 +380,35 @@ internal static class SelfTest
                 return true;
             }
             if (ContainsText(child, text))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 只在**真正显示出来**的控件里找文字。
+    ///
+    /// 必须区分「Text 有值」和「用户看得见」：固定模式下「下次切换」是把
+    /// Visible 置 false 隐藏的，控件还在、Text 也还在。用 <see cref="ContainsText"/>
+    /// 判断会误以为它仍然显示在界面上。
+    /// </summary>
+    private static bool ContainsVisibleText(Control root, string text)
+    {
+        foreach (Control child in root.Controls)
+        {
+            // Visible 是继承属性：父容器隐藏时子控件也返回 false，正是我们要的语义。
+            if (!child.Visible)
+            {
+                continue;
+            }
+            if (!string.IsNullOrEmpty(child.Text) &&
+                child.Text.Contains(text, StringComparison.Ordinal))
+            {
+                return true;
+            }
+            if (ContainsVisibleText(child, text))
             {
                 return true;
             }
