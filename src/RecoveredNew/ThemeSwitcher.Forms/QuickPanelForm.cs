@@ -164,8 +164,11 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         int innerW = w - PadX * 2;
         int y = HeadTop;
 
-        // 标题栏留白（标题在 OnPaint 里画）
-        y += 32;
+        // 标题栏只有图标和关闭按钮，标题文字与「当前状态徽章」共用一行，
+        // 不再单独占一条。「Theme Switcher」与全中文界面不一致，
+        // 而它传达的信息（这是哪个程序）在托盘场景里毫无价值 ——
+        // 用户刚点的就是这个图标。这里把这一行省下来给内容。
+        y += 30;
 
         // ---- 时刻区 ----
         _timeLabel.Font = _tokens.FontXlPt;
@@ -475,15 +478,11 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
             }
         }
 
-        // 标题同样走 TextRenderer，和面板里所有 Label 用同一套文字渲染。
-        // 混用 GDI / GDI+ 会让同一屏的字重和边缘质感不一致。
-        TextRenderer.DrawText(
-            g,
-            "Theme Switcher",
-            _tokens.FontSmPt,
-            new Point(PadX + 22, HeadTop + 5),
-            _tokens.Text2,
-            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        // 标题文字不再绘制。
+        //
+        // 原来这里写「Theme Switcher」：与全中文界面不一致，且独占一行高度。
+        // 托盘面板里用户刚点过这个图标，再写一遍程序名没有信息价值，
+        // 属于方案要求避免的「无用微文案」。图标本身就是标识，保留即可。
 
         // 关闭按钮
         DrawCloseButton(g);

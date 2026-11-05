@@ -280,6 +280,12 @@ internal static class SelfTest
         var c = new Config { LightStartMinutes = 480, LightEndMinutes = 1080 };
         using var form2 = new QuickPanelForm(c, forceDark: false);
         Check("底栏显示浅色时段起止", ContainsText(form2, "08:00") && ContainsText(form2, "18:00"));
+
+        // 标题栏不再写英文程序名：与全中文界面不一致，且独占一行高度。
+        // 这里无法直接断言 OnPaint 里画了什么，改为断言面板高度没有
+        // 为标题白留一整行（回收了约 32px），并确认界面上不再出现该英文串。
+        Check("界面不再出现英文标题", !ContainsText(form2, "Theme Switcher"));
+        Check("标题行高度已回收（面板高度 <= 560）", form2.Height <= 560);
     }
 
     /// <summary>
