@@ -32,6 +32,7 @@ internal static class SelfTest
         TestSnapAndFormat();
         TestConfigMigration();
         TestPathsAreAbsolute();
+        TestPanelAffordances();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -225,6 +226,87 @@ internal static class SelfTest
         // 曾经因为 GetFolderPath 返回空串，日志被写到相对路径（当前工作目录）。
         Check("日志实际路径是绝对路径",
             System.IO.Path.IsPathRooted(Utils.Logger.LogPath));
+    }
+
+    // ---------------- 面板可发现性 ----------------
+
+    /// <summary>
+    /// 面板里「看得见的才算数」。
+    ///
+    /// 这两条断言来自一个真实缺陷：底栏右侧的「退出」只设了位置和尺寸，
+    /// Text 从未赋值，于是它是一片**看不见但可点击**的死区；
+    /// 而窗体命中判断又按坐标圈了比控件更宽的范围，用户点空白就直接退出程序。
+    /// 同时底栏左侧常驻着「拖动弧线两端调整时段」这类教学文案，
+    /// 属于用文字去补布局。两者一起改掉，并用断言锁住。
+    /// </summary>
+    private static void TestPanelAffordances()
+    {
+        Section("面板可发现性");
+
+        using var form = new QuickPanelForm(new Config(), forceDark: false);
+
+        // 必须真的把窗体显示出来再判断 Visible：
+        // 控件的 Visible 是「继承」的，父窗体没显示时子控件一律返回 false，
+        // 拿它判断「用户看得见吗」会得到假阴性。渲染入口也是先 Show 再取图。
+        form.Show();
+        Application.DoEvents();
+
+        var exitLabel = FindControl<Label>(form, "退出");
+        Check("底栏「退出」有可见文字", exitLabel != null);
+
+        if (exitLabel != null)
+        {
+            Check("底栏「退出」尺寸非空", exitLabel.Width > 0 && exitLabel.Height > 0);
+            Check("底栏「退出」确实显示出来", exitLabel.Visible);
+
+            // 命中区必须和可见控件一致：标签本身要能接收点击。
+            Check("底栏「退出」可接收点击", exitLabel.Enabled && exitLabel.Visible);
+        }
+
+        // 常驻教学文案不得再出现在底栏。
+        bool hasTutorial = ContainsText(form, "拖动弧线两端调整时段");
+        Check("底栏不再有常驻操作说明", !hasTutorial);
+
+        form.Hide();
+
+        // 底栏应显示浅色时段的精确起止，作为可校验的状态信息。
+        var c = new Config { LightStartMinutes = 480, LightEndMinutes = 1080 };
+        using var form2 = new QuickPanelForm(c, forceDark: false);
+        Check("底栏显示浅色时段起止", ContainsText(form2, "08:00") && ContainsText(form2, "18:00"));
+    }
+
+    private static T? FindControl<T>(Control root, string text) where T : Control
+    {
+        foreach (Control child in root.Controls)
+        {
+            if (child is T typed && typed.Text == text)
+            {
+                return typed;
+            }
+            T? nested = FindControl<T>(child, text);
+            if (nested != null)
+            {
+                return nested;
+            }
+        }
+        return null;
+    }
+
+    private static bool ContainsText(Control root, string text)
+    {
+        foreach (Control child in root.Controls)
+        {
+            if (!string.IsNullOrEmpty(child.Text) &&
+                child.Text.Contains(text, StringComparison.Ordinal))
+            {
+                return true;
+            }
+            if (ContainsText(child, text))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---------------- 辅助 ----------------

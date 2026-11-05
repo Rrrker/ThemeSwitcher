@@ -253,20 +253,55 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         int footTop = y + 10;
         _footHint.Font = _tokens.FontXsPt;
         _footHint.ForeColor = _tokens.TextMuted;
+        _footHint.TextAlign = ContentAlignment.MiddleLeft;
+        // 同样要关掉 AutoSize：左边要留出空间给右侧的「退出」，
+        // 否则时段文字一长就会压到按钮上。
+        _footHint.AutoSize = false;
         _footHint.Location = new Point(PadX, footTop + 13);
+        _footHint.Size = new Size(innerW - 56, 18);
 
         ClientSize = new Size(w, footTop + FootHeight);
 
+        // 底栏右侧的「退出」必须**有可见文字**。
+        //
+        // 这里原来只设了位置和尺寸，Text 从没赋过值，于是底栏右侧是一片
+        // 看不见但可点击的死区：用户想拖动窗口或点空白，会直接退出程序。
+        // 同时 OnMouseDown 的命中判断比控件宽 40px，两者一起把问题放大了。
+        _exitLabel.Text = "退出";
         _exitLabel.Font = _tokens.FontSmPt;
         _exitLabel.ForeColor = _tokens.Text2;
         _exitLabel.TextAlign = ContentAlignment.MiddleRight;
+        // AutoSize 必须关掉：否则显式给的 Size / TextAlign 会被文字尺寸覆盖，
+        // 「退出」就会挤成贴着右边缘的一小团，和后面的命中区对不上。
+        _exitLabel.AutoSize = false;
+        _exitLabel.Cursor = Cursors.Hand;
         _exitLabel.Location = new Point(w - PadX - 48, footTop + 12);
         _exitLabel.Size = new Size(48, 20);
 
-        _footHint.Text = "拖动弧线两端调整时段";
+        _footHint.Text = GetLightWindowText();
+
+        // 标签会自己接收鼠标事件，窗体的 OnMouseDown 收不到。
+        // 所以「退出」的点击必须挂在标签上，而不是靠窗体做坐标命中。
+        _exitLabel.Click -= OnExitLabelClick;
+        _exitLabel.Click += OnExitLabelClick;
 
         Invalidate();
     }
+
+    private void OnExitLabelClick(object? sender, EventArgs e) =>
+        ExitRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// 底栏左侧文字：浅色时段的确切起止。
+    ///
+    /// 这里原来是常驻的「拖动弧线两端调整时段」，属于用教学文案去补布局，
+    /// 已在体验审计中判定要移除。换成时段本身是有两重理由的状态信息：
+    ///   1. 它是用户真正想确认的值，不是操作说明；
+    ///   2. 弧线宽 372px 对应 1440 分钟，一个像素接近 4 分钟，光看手柄位置
+    ///      根本读不准，这里给出精确时刻才让调整可校验。
+    /// </summary>
+    private string GetLightWindowText() =>
+        $"浅色 {ArcControl.FormatMinute(_arc.StartMinute)} – {ArcControl.FormatMinute(_arc.EndMinute)}";
 
     /// <summary>摆一行“标题 + 说明 + 开关”，返回这一行的高度。</summary>
     private int LayoutSwitchRow(ToggleSwitch sw, string title, string subtitle, int top)
@@ -647,6 +682,9 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
 
         // 右上角“下次切换”的数值要跟着时段拖动一起变。
         _nextValue.Text = GetNextSwitchText();
+
+        // 底栏的时段摘要同样要跟随拖动实时更新，否则拖完松手前看到的还是旧值。
+        _footHint.Text = GetLightWindowText();
     }
 
     private void UpdateBrightnessText()
@@ -827,12 +865,12 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
             return;
         }
 
-        // 底栏“退出”
-        if (e.Y >= Height - FootHeight && e.X > Width - PadX - 40)
-        {
-            ExitRequested?.Invoke(this, EventArgs.Empty);
-            return;
-        }
+        // 底栏「退出」。
+        //
+        // 这里曾经是 `e.Y >= Height - FootHeight && e.X > Width - PadX - 40`，
+        // 而它对应的标签从来没显示过文字 —— 整条底栏右侧是隐形死区，
+        // 用户点空白想拖窗口，程序直接退出。
+        // 现在点击交给标签自己的 Click 事件处理，命中区与可见文字严格一致。
 
         // 标题栏空白处可拖动窗口
         if (e.Y < HeadTop + 32 && e.X < Width - PadX - 24)
