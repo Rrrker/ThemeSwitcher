@@ -107,8 +107,6 @@ public static class ConfigStore
     }
 
     /// <summary>
-
-    /// <summary>
     /// 保存配置，**并告诉调用方到底成没成**。
     ///
     /// 原来这里是 <c>void</c>：失败只写一行日志就吞掉了。
@@ -121,13 +119,13 @@ public static class ConfigStore
     /// </summary>
     public static bool Save(Config config)
     {
+        string tmp = ConfigPath + ".tmp";
         try
         {
             Directory.CreateDirectory(AppPaths.Root);
             string json = JsonSerializer.Serialize(config, JsonOpts);
 
             // 先写临时文件再整体替换，避免写到一半断电把配置弄坏。
-            string tmp = ConfigPath + ".tmp";
             File.WriteAllText(tmp, json);
             File.Move(tmp, ConfigPath, overwrite: true);
             return true;
@@ -135,6 +133,22 @@ public static class ConfigStore
         catch (Exception ex)
         {
             Logger.Error("保存配置失败: " + ex.Message + "（路径: " + ConfigPath + "）");
+
+            // 失败后清掉可能残留的半写临时文件。
+            // 不清的话，每次失败都会在原地留一个 config.json.tmp；
+            // 用户看到目录里莫名多出文件，而且下次排查会误以为它是有效配置。
+            try
+            {
+                if (File.Exists(tmp))
+                {
+                    File.Delete(tmp);
+                }
+            }
+            catch
+            {
+                // 删不掉也不影响返回值，最坏是留个垃圾文件。
+            }
+
             return false;
         }
     }

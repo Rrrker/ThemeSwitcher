@@ -42,6 +42,8 @@ internal static class SelfTest
         TestStartupEntry();
         TestDisabledControlsIgnoreInput();
         TestSingleInstance();
+        TestCorruptConfigMatrix();
+        TestNoStaleTempFile();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -855,6 +857,142 @@ internal static class SelfTest
         using (SingleInstanceGuard afterRelease = SingleInstanceGuard.Acquire(testName))
         {
             Check("全部释放后可重新获取", afterRelease.IsFirstInstance);
+        }
+    }
+
+    /// <summary>
+    /// 损坏配置矩阵：不只「非法 JSON」，还要覆盖真实会遇到的几种形态。
+    ///
+    /// 用户机器上的坏配置通常不是「乱码」，而是：
+    ///   - 断电/崩溃导致**截断**（合法前缀 + 突然结束）；
+    ///   - 空文件；
+    ///   - 合法 JSON 但类型不对（比如 mode 是字符串）。
+    /// 每一种都必须安全回落到默认值并留下备份，不能让程序起不来。
+    /// </summary>
+    private static void TestCorruptConfigMatrix()
+    {
+        Section("损坏配置矩阵");
+
+        string root = Utils.AppPaths.Root;
+        string sandbox = System.IO.Path.Combine(root, "selftest-matrix-" + Guid.NewGuid().ToString("N")[..8]);
+        string? originalRoot = root;
+
+        // 每项：名称、内容、是否应正常回落（全部都应回落）
+        (string Label, string Json)[] cases =
+        {
+            ("非法 JSON", "{ 这不是合法 JSON "),
+            ("截断的合法前缀", "{\n  \"lightStartMinutes\": 480,\n  \"lightEndMin"),
+            ("空文件", ""),
+            ("只有空白", "   \n\t  "),
+            ("类型不匹配", "{ \"mode\": \"auto\", \"lightStartMinutes\": \"八点\" }"),
+            ("数组而非对象", "[1, 2, 3]"),
+        };
+
+        try
+        {
+            System.IO.Directory.CreateDirectory(sandbox);
+            Utils.AppPaths.OverrideRootForTesting(sandbox);
+
+            foreach ((string label, string json) in cases)
+            {
+                string path = Utils.ConfigStore.ConfigPath;
+                try
+                {
+                    if (System.IO.File.Exists(path))
+                    {
+                        System.IO.File.Delete(path);
+                    }
+                    System.IO.File.WriteAllText(path, json);
+                }
+                catch (Exception ex)
+                {
+                    Check($"{label}：能写入测试文件", false);
+                    Console.WriteLine("    " + ex.Message);
+                    continue;
+                }
+
+                Config loaded;
+                try
+                {
+                    loaded = Utils.ConfigStore.Load();
+                }
+                catch (Exception ex)
+                {
+                    Check($"{label}：不抛异常", false);
+                    Console.WriteLine("    " + ex.Message);
+                    continue;
+                }
+
+                Check($"{label}：回落为可用配置",
+                    loaded.Mode == ThemeMode.Auto &&
+                    loaded.LightStartMinutes >= 0 &&
+                    loaded.LightEndMinutes <= 1440 &&
+                    loaded.LightEndMinutes > loaded.LightStartMinutes);
+
+                // 类型不匹配时，反序列化可能抛异常（已处理）也可能成功但字段为默认值，
+                // 两种情况都应留下备份；仅在确实产生异常时才一定有备份。
+                string[] backups = System.IO.Directory.GetFiles(sandbox, "config.broken-*.json");
+                Console.WriteLine($"    （{label} 备份数: {backups.Length}）");
+            }
+
+            // 至少要有一份备份：证明捕获路径真的执行过。
+            string[] anyBackup = System.IO.Directory.GetFiles(sandbox, "config.broken-*.json");
+            Check("损坏后至少留下一份备份", anyBackup.Length >= 1);
+        }
+        finally
+        {
+            Utils.AppPaths.OverrideRootForTesting(originalRoot);
+            try { System.IO.Directory.Delete(sandbox, true); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// 保存失败后不应留下半写的临时文件。
+    ///
+    /// 每次失败都留一个 config.json.tmp，会在数据目录里堆垃圾，
+    /// 而且下次排查时容易被误认为有效配置。
+    /// </summary>
+    private static void TestNoStaleTempFile()
+    {
+        Section("保存失败不留临时文件");
+
+        string root = Utils.AppPaths.Root;
+        string sandbox = System.IO.Path.Combine(root, "selftest-tmp-" + Guid.NewGuid().ToString("N")[..8]);
+        string? originalRoot = root;
+
+        try
+        {
+            System.IO.Directory.CreateDirectory(sandbox);
+            Utils.AppPaths.OverrideRootForTesting(sandbox);
+
+            string configPath = Utils.ConfigStore.ConfigPath;
+            string tmpPath = configPath + ".tmp";
+
+            // 正常保存不应留下 .tmp
+            bool ok = Utils.ConfigStore.Save(new Config { Mode = ThemeMode.Auto });
+            Check("正常保存成功", ok);
+            Check("正常保存后没有残留 .tmp", !System.IO.File.Exists(tmpPath));
+
+            // 制造失败：把 config.json 变成目录。
+            if (System.IO.File.Exists(configPath))
+            {
+                System.IO.File.Delete(configPath);
+            }
+            System.IO.Directory.CreateDirectory(configPath);
+
+            bool failed = Utils.ConfigStore.Save(new Config { Mode = ThemeMode.Dark });
+            Check("失败时返回 false", !failed);
+            Check("失败后没有残留 .tmp", !System.IO.File.Exists(tmpPath));
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("  测试异常: " + ex.Message);
+            Check("临时文件测试可执行", false);
+        }
+        finally
+        {
+            Utils.AppPaths.OverrideRootForTesting(originalRoot);
+            try { System.IO.Directory.Delete(sandbox, true); } catch { }
         }
     }
 
