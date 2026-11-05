@@ -165,7 +165,14 @@ public sealed class TrayApp : ApplicationContext
         if (_config.Mode == ThemeMode.Auto)
         {
             _config.Mode = theme == AppTheme.Light ? ThemeMode.Light : ThemeMode.Dark;
-            ConfigStore.Save(_config);
+            // 保存失败要说出来：否则用户以为“已退出自动模式”，
+            // 重启后又回到自动，手动选择被悄悄丢掉。
+            if (!ConfigStore.Save(_config))
+            {
+                _notifyIcon.ShowBalloonTip(3000, "Theme Switcher",
+                    "设置未能保存，重启后这次选择可能丢失。详见 app.log。",
+                    ToolTipIcon.Warning);
+            }
             _scheduler.OnConfigChanged();
             Logger.Info($"手动切换为 {theme}，已退出自动模式。");
         }

@@ -24,6 +24,15 @@ public static class AppPaths
 
     private static string? _root;
 
+    /// <summary>
+    /// 仅测试用：把数据目录改到指定位置，让测试完全不碰真实用户配置。
+    ///
+    /// 为什么需要它：负向用例（保存失败、坏配置、半写文件）必须在**可预期的
+    /// 路径**上制造，否则要么污染用户数据，要么因为找不到可复现的失败条件而
+    /// 变成「测了个寂寞」。生产代码从不调用。
+    /// </summary>
+    internal static void OverrideRootForTesting(string? root) => _root = root;
+
     /// <summary>配置与日志的根目录（绝对路径）。</summary>
     public static string Root => _root ??= Resolve();
 

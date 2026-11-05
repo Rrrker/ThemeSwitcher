@@ -34,6 +34,7 @@ internal static class SelfTest
         TestPathsAreAbsolute();
         TestPanelAffordances();
         TestFixedModeConsistency();
+        TestConfigSaveReportsFailure();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -370,6 +371,25 @@ internal static class SelfTest
         return null;
     }
 
+    private static T? FindControlByName<T>(Control root, string textFragment) where T : Control
+    {
+        foreach (Control child in root.Controls)
+        {
+            if (child is T typed &&
+                !string.IsNullOrEmpty(typed.Text) &&
+                typed.Text.Contains(textFragment, StringComparison.Ordinal))
+            {
+                return typed;
+            }
+            T? nested = FindControlByName<T>(child, textFragment);
+            if (nested != null)
+            {
+                return nested;
+            }
+        }
+        return null;
+    }
+
     private static bool ContainsText(Control root, string text)
     {
         foreach (Control child in root.Controls)
@@ -414,6 +434,117 @@ internal static class SelfTest
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// 配置保存必须**如实报告结果**。
+    ///
+    /// 这条来自一个真实缺陷：<c>ConfigStore.Save</c> 原来是 void，失败只写一行日志。
+    /// 于是用户改完设置，界面照常显示新值，看起来一切正常，重启后设置却没了——
+    /// 且全程没有任何可见迹象。这属于沉默地丢用户数据。
+    ///
+    /// 测试用「把 config.json 变成一个目录」来制造必然失败，不碰真实配置。
+    /// </summary>
+    private static void TestConfigSaveReportsFailure()
+    {
+        Section("配置保存结果可见性");
+
+        string configPath = Utils.ConfigStore.ConfigPath;
+        string backup = configPath + ".selftest-bak";
+
+        // 备份真实配置（如果存在），测完恢复，绝不破坏用户数据。
+        bool hadConfig = System.IO.File.Exists(configPath);
+        try
+        {
+            if (hadConfig)
+            {
+                System.IO.File.Copy(configPath, backup, overwrite: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("  跳过：无法备份配置（" + ex.Message + "）");
+            return;
+        }
+
+        try
+        {
+            // ---- 正例：正常路径应返回 true ----
+            System.IO.File.Delete(configPath);
+            bool ok = Utils.ConfigStore.Save(new Config { Mode = ThemeMode.Dark });
+            Check("正常保存返回 true", ok);
+            Check("正常保存后文件存在", System.IO.File.Exists(configPath));
+
+            // ---- 反例：制造必然失败，必须返回 false 而不是静默成功 ----
+            System.IO.File.Delete(configPath);
+            System.IO.Directory.CreateDirectory(configPath);
+            bool failed = Utils.ConfigStore.Save(new Config { Mode = ThemeMode.Light });
+            Check("保存失败返回 false（不再静默）", !failed);
+            Check("保存失败后确实没有写入文件", !System.IO.File.Exists(configPath));
+
+            // ---- 界面必须把失败说出来 ----
+            var formConfig = new Config { Mode = ThemeMode.Auto };
+            using var form = new QuickPanelForm(formConfig, forceDark: false);
+            form.Show();
+            Application.DoEvents();
+
+            var saveConfig = typeof(QuickPanelForm).GetMethod(
+                "SaveConfig",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Check("面板有统一的保存入口", saveConfig != null);
+            saveConfig?.Invoke(form, null);
+            Application.DoEvents();
+
+            Check("保存失败时底栏显示失败提示", ContainsVisibleText(form, "未能保存"));
+            Check("失败提示不暴露完整路径（底栏塞不下）",
+                !ContainsVisibleText(form, Utils.ConfigStore.AppDirectory));
+
+            // 失败提示必须真的放得进底栏，否则会被裁成半截。
+            // 底栏左侧留给文字的宽度 ≈ 面板宽 - 左右内边距 - 右侧「退出」。
+            var hint = FindControlByName<Label>(form, "未能保存");
+            int innerW = ThemeTokens.PanelWidth - 20 * 2;
+            int available = innerW - 56;
+            if (hint != null)
+            {
+                Size needed = TextRenderer.MeasureText(hint.Text, hint.Font);
+                Check($"失败提示放得进底栏（需 {needed.Width}px / 可用 {available}px）",
+                    needed.Width <= available);
+            }
+            else
+            {
+                Check("能取到失败提示控件", false);
+            }
+
+            form.Hide();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("  测试异常: " + ex.Message);
+            Check("配置保存测试可执行", false);
+        }
+        finally
+        {
+            // 还原现场。
+            try
+            {
+                if (System.IO.Directory.Exists(configPath))
+                {
+                    System.IO.Directory.Delete(configPath, true);
+                }
+                if (hadConfig && System.IO.File.Exists(backup))
+                {
+                    System.IO.File.Copy(backup, configPath, overwrite: true);
+                }
+                if (System.IO.File.Exists(backup))
+                {
+                    System.IO.File.Delete(backup);
+                }
+            }
+            catch
+            {
+                // 清理失败不影响测试结论。
+            }
+        }
     }
 
     // ---------------- 辅助 ----------------

@@ -57,7 +57,18 @@ public static class ConfigStore
         }
     }
 
-    public static void Save(Config config)
+    /// <summary>
+    /// 保存配置，**并告诉调用方到底成没成**。
+    ///
+    /// 原来这里是 <c>void</c>：失败只写一行日志就吞掉了。
+    /// 结果是用户改了设置、界面照常显示新值、看起来一切正常，
+    /// 重启后设置却没了 —— 而且全程没有任何可见迹象。这属于
+    /// 「沉默地丢用户数据」，比直接报错糟得多。
+    ///
+    /// 现在返回 <c>false</c> 表示「没写进去」，界面必须据此给出克制但
+    /// 明确的反馈；返回 <c>true</c> 才代表文件真的落盘了。
+    /// </summary>
+    public static bool Save(Config config)
     {
         try
         {
@@ -68,10 +79,12 @@ public static class ConfigStore
             string tmp = ConfigPath + ".tmp";
             File.WriteAllText(tmp, json);
             File.Move(tmp, ConfigPath, overwrite: true);
+            return true;
         }
         catch (Exception ex)
         {
             Logger.Error("保存配置失败: " + ex.Message + "（路径: " + ConfigPath + "）");
+            return false;
         }
     }
 }

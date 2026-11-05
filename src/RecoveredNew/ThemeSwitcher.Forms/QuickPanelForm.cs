@@ -726,6 +726,48 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
 
     // ---------------- 事件 ----------------
 
+    /// <summary>
+    /// 保存配置，并把失败**显示出来**。
+    ///
+    /// 保存失败时界面以前会照常显示新值，用户以为改好了，重启才发现白改。
+    /// 这里在底栏左侧就地显示一行克制的提示（不弹模态框、不打断操作），
+    /// 下一次保存成功时自动清除。底栏本来就有位置，不需要新增布局。
+    /// </summary>
+    private void SaveConfig()
+    {
+        if (ConfigStore.Save(_config))
+        {
+            _saveFailed = false;
+        }
+        else
+        {
+            _saveFailed = true;
+        }
+        UpdateFooterText();
+    }
+
+    private bool _saveFailed;
+
+    /// <summary>
+    /// 底栏左侧文字：保存失败时优先报错，否则显示浅色时段。
+    ///
+    /// 文案刻意压到最短：底栏宽度只有 372 - 20*2 - 56 ≈ 276px，
+    /// 塞进完整路径必然被裁掉，而半截路径比不显示更糟。
+    /// 详细信息（完整路径 + 异常）已经写进 app.log，这里只给「失败了」这个
+    /// 当前用户唯一需要立刻知道的事实。
+    /// </summary>
+    private void UpdateFooterText()
+    {
+        if (_saveFailed)
+        {
+            _footHint.Text = "设置未能保存，详见 app.log";
+            _footHint.ForeColor = _tokens.WarmStrong;
+            return;
+        }
+        _footHint.Text = GetLightWindowText();
+        _footHint.ForeColor = _tokens.TextMuted;
+    }
+
     private void OnRangeChanged(object? sender, EventArgs e)
     {
         if (_suppressEvents)
@@ -735,7 +777,7 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         _config.LightStartMinutes = _arc.StartMinute;
         _config.LightEndMinutes = _arc.EndMinute;
         _config.NormalizeRange();
-        ConfigStore.Save(_config);
+        SaveConfig();
         UpdateStateText();
         SettingsChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -747,7 +789,7 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
             return;
         }
         _config.Mode = (ThemeMode)_segmented.SelectedIndex;
-        ConfigStore.Save(_config);
+        SaveConfig();
         UpdateStateText();
 
         // 固定模式立即生效；自动模式交给调度器按时间校正。
@@ -777,7 +819,7 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         // 记住“当前主题下用户想要的亮度”。
         // 只在手动拖动时记录，自动联动不写回，避免互相覆盖。
         _config.RememberBrightness(ThemeService.GetCurrentTheme(), percent);
-        ConfigStore.Save(_config);
+        SaveConfig();
         UpdateLinkSubText();
     }
 
@@ -797,7 +839,7 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         }
         StartupService.SetEnabled(_startupSwitch.Checked);
         _config.StartWithWindows = StartupService.IsEnabled();
-        ConfigStore.Save(_config);
+        SaveConfig();
     }
 
     private void OnLinkChanged(object? sender, EventArgs e)
@@ -807,7 +849,7 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
             return;
         }
         _config.LinkBrightnessToTheme = _linkSwitch.Checked;
-        ConfigStore.Save(_config);
+        SaveConfig();
     }
 
     // ---------------- 显示位置与关闭 ----------------

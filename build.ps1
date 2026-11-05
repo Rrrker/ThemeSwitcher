@@ -95,10 +95,31 @@ Get-Process -Name VBCSCompiler -ErrorAction SilentlyContinue |
 
 Write-Host ''
 Write-Host '===== 编译 =====' -ForegroundColor Cyan
+
+# 编译前先删掉产物 dll。
+#
+# 踩过的坑：MSBuild 的增量编译按「源码时间戳 vs 产物时间戳」判断。
+# 如果用 git checkout / 还原备份等方式拿回一个**时间戳更旧**的源文件
+# （内容已经改了，但 mtime 比 dll 早），MSBuild 会判定「不需要重编」，
+# 于是门禁跑的是**旧 dll**——测试全绿，但你测的根本不是刚改的代码。
+# 这种假绿比红测危险得多，所以这里宁可每次多花几秒做一次全量编译。
+Remove-Item -LiteralPath $dll -Force -ErrorAction SilentlyContinue
+
 & $dotnet build $proj --configuration Release --nologo -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) {
     Write-Host '编译失败' -ForegroundColor Red
     exit $LASTEXITCODE
+}
+
+# 确认产物确实是这一次生成的。缺失或过旧都说明编译没真正发生。
+if (-not (Test-Path -LiteralPath $dll)) {
+    Write-Host "编译声称成功，但没有产出 $dll" -ForegroundColor Red
+    exit 1
+}
+$dllAge = (Get-Date) - (Get-Item -LiteralPath $dll).LastWriteTime
+if ($dllAge.TotalMinutes -gt 10) {
+    Write-Host ("产物时间戳异常（{0:N1} 分钟前），可能没有重新编译" -f $dllAge.TotalMinutes) -ForegroundColor Red
+    exit 1
 }
 
 if ($Verify) {
