@@ -62,9 +62,25 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $proj = Join-Path $root 'src\RecoveredNew\ThemeSwitcher.csproj'
 $dll = Join-Path $root 'src\RecoveredNew\bin\Release\net8.0-windows\ThemeSwitcher.dll'
 
-# 旧实例会占用 exe，导致生成失败。
-Get-Process ThemeSwitcher -ErrorAction SilentlyContinue |
-    Stop-Process -Force -ErrorAction SilentlyContinue
+# 旧实例会占用输出 exe，导致生成失败。
+#
+# 安全边界：只结束**从本项目 bin 目录启动**的进程。
+# 以前这里按进程名无差别 Stop-Process，会连用户正在用的正式安装版一起杀掉——
+# 那不是我们的进程，我们没有权利终止它。
+$binRoot = [System.IO.Path]::GetFullPath((Join-Path $root 'src\RecoveredNew\bin'))
+Get-Process ThemeSwitcher -ErrorAction SilentlyContinue | ForEach-Object {
+    $exePath = $null
+    try { $exePath = $_.Path } catch { $exePath = $null }
+    if (-not [string]::IsNullOrEmpty($exePath)) {
+        $full = [System.IO.Path]::GetFullPath($exePath)
+        if ($full.StartsWith($binRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Write-Host "结束本项目编译产物实例: $full" -ForegroundColor DarkYellow
+            Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+        } else {
+            Write-Host "跳过非本项目的 ThemeSwitcher 进程（路径不匹配）: $full" -ForegroundColor DarkGray
+        }
+    }
+}
 Start-Sleep -Milliseconds 500
 
 # 结束驻留的编译服务器。
@@ -92,6 +108,52 @@ if ($Verify) {
     if ($LASTEXITCODE -ne 0) {
         Write-Host '逻辑自检未通过' -ForegroundColor Red
         exit $LASTEXITCODE
+    }
+
+    # ---------- 深浅面板离屏渲染 ----------
+    #
+    # 门禁必须证明“本次确实生成了非空的深浅两张图”，而不是只看进程退出码。
+    # 渲染入口自己也会校验产物；这里再独立核对一次文件大小和 PNG 头，
+    # 避免渲染逻辑被改坏后门禁跟着一起失效。
+    Write-Host ''
+    Write-Host '===== 面板渲染 =====' -ForegroundColor Cyan
+
+    $shotDir = Join-Path $root '.tmp\verify-shots'
+    New-Item -ItemType Directory -Path $shotDir -Force | Out-Null
+
+    foreach ($variant in @(
+        @{ Name = 'light'; Flag = '--light' },
+        @{ Name = 'dark';  Flag = '--dark'  }
+    )) {
+        $out = Join-Path $shotDir ("panel-{0}.png" -f $variant.Name)
+        Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+
+        & $dotnet $dll --render-panel $out $variant.Flag
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host ("{0} 面板渲染失败（退出码 {1}）" -f $variant.Name, $LASTEXITCODE) -ForegroundColor Red
+            exit $LASTEXITCODE
+        }
+        if (-not (Test-Path -LiteralPath $out)) {
+            Write-Host ("{0} 面板渲染未产出文件" -f $variant.Name) -ForegroundColor Red
+            exit 1
+        }
+
+        $length = (Get-Item -LiteralPath $out).Length
+        if ($length -le 8) {
+            Write-Host ("{0} 面板渲染产物为空（{1} 字节）" -f $variant.Name, $length) -ForegroundColor Red
+            exit 1
+        }
+
+        $head = [System.IO.File]::ReadAllBytes($out)[0..7]
+        $expect = [byte[]](0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        for ($i = 0; $i -lt 8; $i++) {
+            if ($head[$i] -ne $expect[$i]) {
+                Write-Host ("{0} 面板产物不是有效 PNG" -f $variant.Name) -ForegroundColor Red
+                exit 1
+            }
+        }
+
+        Write-Host ("{0} 面板 OK：{1}（{2:N1} KB）" -f $variant.Name, $out, ($length / 1KB)) -ForegroundColor Green
     }
 }
 

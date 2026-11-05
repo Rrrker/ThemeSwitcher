@@ -139,7 +139,17 @@ internal static class Program
                     FormRenderer.RenderPanelToFile(config, shotPath);
                 }
 
+                // 渲染必须真的产出一个非空的 PNG 才算成功。
+                // 以前这里只看有没有抛异常：磁盘满、路径不可写、GDI 句柄被占住
+                // 都可能安静地写出 0 字节文件，而调用方拿到退出码 0，误以为门禁通过了。
                 Console.WriteLine("已输出: " + shotPath);
+                if (!FormRenderer.VerifyRendered(shotPath, out string problem))
+                {
+                    Logger.Error($"渲染面板失败（产出校验）: {problem}");
+                    Console.WriteLine("渲染失败: " + problem);
+                    Environment.ExitCode = 1;
+                    return;
+                }
                 return;
             }
             catch (Exception ex)
@@ -153,6 +163,8 @@ internal static class Program
                     Console.WriteLine(ex.InnerException.Message);
                     Console.WriteLine(ex.InnerException.StackTrace);
                 }
+                // 失败必须让调用方（build.ps1 / CI）看得见，不能假成功。
+                Environment.ExitCode = 1;
                 return;
             }
         }

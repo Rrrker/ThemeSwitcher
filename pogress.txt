@@ -1,0 +1,1 @@
+2026-11-06 03:05 阶段0收尾：修复 --render-panel 失败仍返回0、build.ps1 按名误杀进程；门禁纳入深浅渲染校验；建立 STATE/HUMAN_ACCEPTANCE/轮次模板；修复 .tools/dotnet 低完整性导致编译被拒。

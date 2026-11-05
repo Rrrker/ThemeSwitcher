@@ -11,6 +11,8 @@ release/
 .nuget/
 .dotnet-home/
 .tmp/
+# .tmp2/ 是自主迭代时的临时实验区（编译探针、替身进程等）
+.tmp2/
 .analysis_deps/
 .acl-recovery/
 .recovered/

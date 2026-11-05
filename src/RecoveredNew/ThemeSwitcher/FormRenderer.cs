@@ -20,11 +20,68 @@ namespace ThemeSwitcher;
 /// </summary>
 internal static class FormRenderer
 {
+    /// <summary>PNG 文件头，用来确认落盘内容真的是 PNG 而不是半截文件。</summary>
+    private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+
     public static void RenderPanelToFile(Config config, string path) => Render(config, path, null);
 
     /// <summary>渲染指定明暗版本，用于深浅两版对照。</summary>
     public static void RenderPanelToFile(Config config, string path, bool dark) =>
         Render(config, path, dark);
+
+    /// <summary>
+    /// 校验渲染产物：文件存在、非空、且确实以 PNG 头开始。
+    ///
+    /// 存在意义：渲染“没抛异常”不等于“出了正确的图”。磁盘写到一半、
+    /// 路径被重定向、GDI 保存静默失败都会留下 0 字节或半截文件，
+    /// 而调用方只看退出码就会当成通过。
+    /// </summary>
+    public static bool VerifyRendered(string path, out string problem)
+    {
+        problem = string.Empty;
+        try
+        {
+            string full = Path.GetFullPath(path);
+            if (!File.Exists(full))
+            {
+                problem = "渲染产物不存在: " + full;
+                return false;
+            }
+
+            var info = new FileInfo(full);
+            if (info.Length <= PngSignature.Length)
+            {
+                problem = $"渲染产物为空或过小（{info.Length} 字节）: {full}";
+                return false;
+            }
+
+            var head = new byte[PngSignature.Length];
+            using (var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                if (fs.Read(head, 0, head.Length) != head.Length)
+                {
+                    problem = "渲染产物读不到完整的 PNG 头: " + full;
+                    return false;
+                }
+            }
+
+            for (int i = 0; i < PngSignature.Length; i++)
+            {
+                if (head[i] != PngSignature[i])
+                {
+                    problem = "渲染产物不是有效的 PNG（文件头不匹配）: " + full;
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            problem = "校验渲染产物失败: " + ex.Message;
+            return false;
+        }
+    }
 
     private static void Render(Config config, string path, bool? forceDark)
     {
