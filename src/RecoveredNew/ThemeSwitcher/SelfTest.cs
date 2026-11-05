@@ -44,6 +44,7 @@ internal static class SelfTest
         TestSingleInstance();
         TestCorruptConfigMatrix();
         TestNoStaleTempFile();
+        TestSchedulerDecisions();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -994,6 +995,90 @@ internal static class SelfTest
             Utils.AppPaths.OverrideRootForTesting(originalRoot);
             try { System.IO.Directory.Delete(sandbox, true); } catch { }
         }
+    }
+
+    /// <summary>
+    /// 调度决策只取决于「当前时间 + 当前配置」，与历史无关。
+    ///
+    /// 方案要求：无论经历启动、跨切换点、长睡眠或丢失唤醒通知，
+    /// 下一次有效校正都以当前时间和当前配置为准，不依赖过期定时器
+    /// 或上次成功状态。
+    ///
+    /// 真实睡眠被安全边界禁止，所以用纯函数 <c>ResolveTarget</c> 验证：
+    /// 同一时刻必然得到同一答案，与调用顺序、之前经历过什么都不相干。
+    /// </summary>
+    private static void TestSchedulerDecisions()
+    {
+        Section("调度决策（按当前时间）");
+
+        var c = new Config
+        {
+            Mode = ThemeMode.Auto,
+            LightStartMinutes = 8 * 60,    // 08:00
+            LightEndMinutes = 18 * 60      // 18:00
+        };
+
+        DateTime Day(int h, int m) => new(2026, 11, 6, h, m, 0);
+
+        // ---- 边界与相邻分钟 ----
+        Check("07:59 -> 深色", SchedulerService.ResolveTarget(c, Day(7, 59)) == AppTheme.Dark);
+        Check("08:00 -> 浅色", SchedulerService.ResolveTarget(c, Day(8, 0)) == AppTheme.Light);
+        Check("08:01 -> 浅色", SchedulerService.ResolveTarget(c, Day(8, 1)) == AppTheme.Light);
+        Check("17:59 -> 浅色", SchedulerService.ResolveTarget(c, Day(17, 59)) == AppTheme.Light);
+        Check("18:00 -> 深色", SchedulerService.ResolveTarget(c, Day(18, 0)) == AppTheme.Dark);
+        Check("00:00 -> 深色", SchedulerService.ResolveTarget(c, Day(0, 0)) == AppTheme.Dark);
+        Check("23:59 -> 深色", SchedulerService.ResolveTarget(c, Day(23, 59)) == AppTheme.Dark);
+
+        // ---- 长睡眠：晚间 22:00 睡，次日 09:30 醒 ----
+        // 不能依赖「上次是深色」，必须直接得出浅色。
+        Check("22:00 睡眠前 -> 深色",
+            SchedulerService.ResolveTarget(c, Day(22, 0)) == AppTheme.Dark);
+        Check("次日 09:30 唤醒 -> 浅色（忽略睡眠前状态）",
+            SchedulerService.ResolveTarget(c, new DateTime(2026, 11, 7, 9, 30, 0)) == AppTheme.Light);
+
+        // ---- 跨多个切换点：连续采样，结论只由各自时刻决定 ----
+        (int Hour, int Min, AppTheme Want)[] sweep =
+        {
+            (9, 0, AppTheme.Light),
+            (17, 0, AppTheme.Light),
+            (19, 0, AppTheme.Dark),
+            (23, 0, AppTheme.Dark),
+            (3, 0, AppTheme.Dark),
+            (7, 0, AppTheme.Dark),
+            (8, 30, AppTheme.Light),
+        };
+        bool allMatch = true;
+        foreach ((int h, int m, AppTheme want) in sweep)
+        {
+            if (SchedulerService.ResolveTarget(c, Day(h, m)) != want)
+            {
+                allMatch = false;
+                Console.WriteLine($"    不符: {h:00}:{m:00} 期望 {want}");
+            }
+        }
+        Check("跨多个切换点逐点判断正确", allMatch);
+
+        // ---- 同一时刻重复调用结果稳定（无隐藏状态）----
+        AppTheme a = SchedulerService.ResolveTarget(c, Day(12, 0));
+        AppTheme b = SchedulerService.ResolveTarget(c, Day(12, 0));
+        Check("同一时刻重复求值结果一致", a == b);
+
+        // ---- 固定模式不看时间 ----
+        var lightLocked = new Config { Mode = ThemeMode.Light, LightStartMinutes = 480, LightEndMinutes = 1080 };
+        Check("固定浅色：凌晨仍为浅色",
+            SchedulerService.ResolveTarget(lightLocked, Day(3, 0)) == AppTheme.Light);
+
+        var darkLocked = new Config { Mode = ThemeMode.Dark, LightStartMinutes = 480, LightEndMinutes = 1080 };
+        Check("固定深色：正午仍为深色",
+            SchedulerService.ResolveTarget(darkLocked, Day(12, 0)) == AppTheme.Dark);
+
+        // ---- 改配置后，同一时刻结论随之改变（以当前配置为准）----
+        var edited = new Config { Mode = ThemeMode.Auto, LightStartMinutes = 480, LightEndMinutes = 1080 };
+        AppTheme beforeEdit = SchedulerService.ResolveTarget(edited, Day(12, 0));
+        edited.LightEndMinutes = 11 * 60;   // 收到 11:00
+        AppTheme afterEdit = SchedulerService.ResolveTarget(edited, Day(12, 0));
+        Check("改时段后同一时刻结论随之改变",
+            beforeEdit == AppTheme.Light && afterEdit == AppTheme.Dark);
     }
 
     // ---------------- 辅助 ----------------

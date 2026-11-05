@@ -147,7 +147,7 @@ public sealed class SchedulerService : IDisposable
             try
             {
                 DateTime now = DateTime.Now;
-                AppTheme target = _config.GetThemeAt(now.Hour * 60 + now.Minute);
+                AppTheme target = ResolveTarget(_config, now);
 
                 // 用 IsThemeApplied 而不是 GetCurrentTheme：
                 // 写入时同时改 AppsUseLightTheme 和 SystemUsesLightTheme，
@@ -166,4 +166,23 @@ public sealed class SchedulerService : IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// 给定时刻与配置，应当处于哪个主题。
+    ///
+    /// 这是整个调度的**唯一决策点**，故意做成不依赖任何实例状态的纯函数：
+    ///
+    ///   - 不看「上次成功切到了什么」；
+    ///   - 不看「定时器上次在什么时候触发」；
+    ///   - 不看「这次是启动、唤醒还是周期检查」。
+    ///
+    /// 因此无论错过多少个切换点、睡多久、唤醒通知有没有收到，
+    /// 下一次调用都只可能得出「按当前时间应当是什么」这个答案。
+    /// 这正是方案要求的「定时器只发信号，状态机按当前时间决定目标」。
+    ///
+    /// 抽成纯函数的另一个理由：它让「跨天/跨切换点/长睡眠」这些场景
+    /// 可以被直接断言，而不必真的让电脑睡眠（安全边界明确禁止）。
+    /// </summary>
+    public static AppTheme ResolveTarget(Config config, DateTime now) =>
+        config.GetThemeAt(now.Hour * 60 + now.Minute);
 }
