@@ -148,7 +148,13 @@ public sealed class SchedulerService : IDisposable
             {
                 DateTime now = DateTime.Now;
                 AppTheme target = _config.GetThemeAt(now.Hour * 60 + now.Minute);
-                if (target != ThemeService.GetCurrentTheme())
+
+                // 用 IsThemeApplied 而不是 GetCurrentTheme：
+                // 写入时同时改 AppsUseLightTheme 和 SystemUsesLightTheme，
+                // 判断就必须同时看这两个值。只看 App 主题的话，一旦出现
+                // 「App=深色、System=浅色」这种不一致，调度器会认为
+                // 已经到位而永远不再纠正，界面与开始菜单长期打架且不自愈。
+                if (!ThemeService.IsThemeApplied(target))
                 {
                     Logger.Info($"{reason}: -> {target}（当前 {now:HH:mm}）");
                     ThemeService.ApplyTheme(target, _config);

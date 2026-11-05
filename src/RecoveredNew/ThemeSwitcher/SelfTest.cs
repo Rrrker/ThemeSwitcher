@@ -36,6 +36,7 @@ internal static class SelfTest
         TestFixedModeConsistency();
         TestConfigSaveReportsFailure();
         TestBrokenConfigPreserved();
+        TestThemeValueConsistency();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -597,6 +598,51 @@ internal static class SelfTest
         {
             Utils.AppPaths.OverrideRootForTesting(originalRoot);
             try { System.IO.Directory.Delete(sandbox, true); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// 判断“目标主题是否到位”必须同时看两个注册表值。
+    ///
+    /// 写入时同时设置 AppsUseLightTheme 和 SystemUsesLightTheme，
+    /// 但原来读的时候只看前者。一旦两个值不一致（外部工具、组策略、
+    /// 半途失败），调度器会认为「已经是目标主题」而永不纠正：
+    /// 界面深色、开始菜单浅色，且不会自愈。
+    ///
+    /// 测试通过 ReadValuesOverrideForTesting 注入值，完全不碰真实注册表。
+    /// </summary>
+    private static void TestThemeValueConsistency()
+    {
+        Section("主题双值一致性");
+
+        try
+        {
+            // 两个值都到位 -> 已应用
+            ThemeService.ReadValuesOverrideForTesting = () => (1, 1);
+            Check("双值都是浅色 -> 已应用", ThemeService.IsThemeApplied(AppTheme.Light));
+            Check("双值都是浅色 -> 不算深色已应用", !ThemeService.IsThemeApplied(AppTheme.Dark));
+
+            ThemeService.ReadValuesOverrideForTesting = () => (0, 0);
+            Check("双值都是深色 -> 已应用", ThemeService.IsThemeApplied(AppTheme.Dark));
+
+            // 不一致：App=深色、System=浅色。旧实现只看 App，会误判“已到位”。
+            ThemeService.ReadValuesOverrideForTesting = () => (0, 1);
+            Check("不一致时不算已应用（深色）", !ThemeService.IsThemeApplied(AppTheme.Dark));
+            Check("不一致时也不算已应用（浅色）", !ThemeService.IsThemeApplied(AppTheme.Light));
+
+            // 另一个方向的不一致。
+            ThemeService.ReadValuesOverrideForTesting = () => (1, 0);
+            Check("反向不一致也不算已应用", !ThemeService.IsThemeApplied(AppTheme.Light));
+
+            // 值缺失：视为没到位，应当重写。
+            ThemeService.ReadValuesOverrideForTesting = () => (null, 1);
+            Check("System 值缺失不算已应用", !ThemeService.IsThemeApplied(AppTheme.Light));
+            ThemeService.ReadValuesOverrideForTesting = () => (null, null);
+            Check("两值都缺失不算已应用", !ThemeService.IsThemeApplied(AppTheme.Light));
+        }
+        finally
+        {
+            ThemeService.ReadValuesOverrideForTesting = null;
         }
     }
 
