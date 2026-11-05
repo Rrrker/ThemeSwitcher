@@ -256,7 +256,22 @@ public sealed class TrayApp : ApplicationContext
             g.FillPie(light, 2, 2, 28, 28, 270, 180);
         }
         g.DrawEllipse(Pens.Gray, 2, 2, 28, 28);
-        return Icon.FromHandle(bmp.GetHicon());
+
+        // Icon.FromHandle 不会接管 HICON 的所有权：句柄归调用方，
+        // 必须自己 DestroyIcon，否则每次创建图标都会漏一个 GDI 对象。
+        //
+        // 做法是先克隆出一份由 Icon 自己持有数据的副本，
+        // 再销毁原始句柄。Clone 之后即使原句柄没了，返回的 Icon 依然有效。
+        IntPtr hIcon = bmp.GetHicon();
+        try
+        {
+            using var temp = Icon.FromHandle(hIcon);
+            return (Icon)temp.Clone();
+        }
+        finally
+        {
+            Native.Win32.DestroyIcon(hIcon);
+        }
     }
 
     private void Exit()

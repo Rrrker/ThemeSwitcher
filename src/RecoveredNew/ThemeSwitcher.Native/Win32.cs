@@ -101,6 +101,15 @@ internal static class Win32
 	[DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
 	public static extern int SetWindowTheme(nint hwnd, string? pszSubAppName, string? pszSubIdList);
 
+	/// <summary>
+	/// 销毁由 <c>Bitmap.GetHicon()</c> 等创建的图标句柄。
+	///
+	/// 必须显式调用：<c>Icon.FromHandle</c> 不接管 HICON 的所有权，
+	/// 不销毁就会每次泄漏一个 GDI 对象。
+	/// </summary>
+	[DllImport("user32.dll", SetLastError = true)]
+	public static extern bool DestroyIcon(nint hIcon);
+
 	public static void ApplyControlDarkMode(nint hwnd, bool dark)
 	{
 		try
