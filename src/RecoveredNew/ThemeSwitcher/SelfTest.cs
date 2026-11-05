@@ -40,6 +40,7 @@ internal static class SelfTest
         TestBrokenConfigPreserved();
         TestThemeValueConsistency();
         TestStartupEntry();
+        TestDisabledControlsIgnoreInput();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -758,6 +759,60 @@ internal static class SelfTest
         {
             StartupService.StoreOverrideForTesting = null;
         }
+    }
+
+    /// <summary>
+    /// 禁用的控件必须真的不响应输入。
+    ///
+    /// 自绘控件不继承 Windows 默认的「Disabled 时丢弃鼠标」行为。
+    /// 原来滑条和开关都没判断 Enabled：显示器不支持调光时滑条看着是灰的，
+    /// 用户一拖却真的改了值、还写进配置 —— 界面说的和行为做的相反。
+    /// </summary>
+    private static void TestDisabledControlsIgnoreInput()
+    {
+        Section("禁用控件不响应输入");
+
+        var tokens = ThemeTokens.Light;
+        using var host = new Form { Width = 320, Height = 140 };
+        var slider = new SliderControl(tokens) { Minimum = 0, Maximum = 100 };
+        var toggle = new ToggleSwitch(tokens);
+        host.Controls.Add(slider);
+        host.Controls.Add(toggle);
+        slider.Bounds = new Rectangle(10, 10, 260, 28);
+        toggle.Bounds = new Rectangle(10, 60, 44, 24);
+        host.Show();
+        Application.DoEvents();
+
+        MethodInfo? onMouseDown = typeof(Control).GetMethod(
+            "OnMouseDown",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+
+        // ---- 滑条 ----
+        slider.SetValueSilent(60);
+        slider.Enabled = false;
+        onMouseDown?.Invoke(slider, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 200, 14, 0) });
+        Application.DoEvents();
+        Check("禁用滑条不响应点击", slider.Value == 60);
+
+        // ---- 开关 ----
+        toggle.SetCheckedSilent(false);
+        toggle.Enabled = false;
+        onMouseDown?.Invoke(toggle, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 22, 12, 0) });
+        Application.DoEvents();
+        Check("禁用开关不响应点击", !toggle.Checked);
+
+        // ---- 启用后应恢复可操作 ----
+        slider.Enabled = true;
+        onMouseDown?.Invoke(slider, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 200, 14, 0) });
+        Application.DoEvents();
+        Check("重新启用后滑条可操作", slider.Value != 60);
+
+        toggle.Enabled = true;
+        onMouseDown?.Invoke(toggle, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 22, 12, 0) });
+        Application.DoEvents();
+        Check("重新启用后开关可操作", toggle.Checked);
+
+        host.Close();
     }
 
     // ---------------- 辅助 ----------------

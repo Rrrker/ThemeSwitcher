@@ -100,8 +100,14 @@ public sealed class SliderControl : Control
 
         int cy = Height / 2;
         var trackRect = new Rectangle(TrackLeft, cy - TrackHeight / 2, TrackWidthPx, TrackHeight);
+
+        // 禁用时整体降透明度：让「现在不能调」在视觉上一眼可见，
+        // 而不是只有鼠标点上去没反应才发现。功能禁用必须伴随可见的禁用态，
+        // 否则用户会以为程序卡了。
+        float opacity = Enabled ? 1f : 0.4f;
+
         using (GraphicsPath path = UiGeometry.RoundedRect(trackRect, TrackHeight / 2))
-        using (var brush = new SolidBrush(_tokens.Track))
+        using (var brush = new SolidBrush(Fade(_tokens.Track, opacity)))
         {
             g.FillPath(brush, path);
         }
@@ -111,7 +117,7 @@ public sealed class SliderControl : Control
         {
             var fillRect = new Rectangle(TrackLeft, cy - TrackHeight / 2, fillW, TrackHeight);
             using GraphicsPath path = UiGeometry.RoundedRect(fillRect, TrackHeight / 2);
-            using var brush = new SolidBrush(_tokens.Accent);
+            using var brush = new SolidBrush(Fade(_tokens.Accent, opacity));
             g.FillPath(brush, path);
         }
 
@@ -146,10 +152,30 @@ public sealed class SliderControl : Control
         Value = Minimum + (int)Math.Round(ratio * (Maximum - Minimum));
     }
 
+    /// <summary>按比例降低颜色的不透明度（含原 alpha），用于禁用态。</summary>
+    private static Color Fade(Color color, float factor)
+    {
+        if (factor >= 1f)
+        {
+            return color;
+        }
+        int a = (int)Math.Round(color.A * Math.Clamp(factor, 0f, 1f));
+        return Color.FromArgb(a, color.R, color.G, color.B);
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left)
+        {
+            return;
+        }
+        // 禁用时丢弃输入。
+        //
+        // 自绘控件不会自动得到 Windows 的「Disabled 忽略鼠标」行为：
+        // 不判断的话，显示器不支持调光时滑条看起来是灰的，用户一拖却真的
+        // 改了值、还会写进配置 —— 界面与行为直接矛盾。
+        if (!Enabled)
         {
             return;
         }
@@ -163,7 +189,7 @@ public sealed class SliderControl : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_dragging)
+        if (_dragging && Enabled)
         {
             SetFromMouse(e.X);
         }

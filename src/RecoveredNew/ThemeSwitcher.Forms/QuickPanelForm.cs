@@ -256,7 +256,17 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         y += 28 + 16;
 
         // ---- 开关行 ----
-        y += LayoutSwitchRow(_startupSwitch, "开机自启动", "登录后自动进入托盘，不弹窗", y);
+        //
+        // 「开机自启动」不再带副标题。
+        //
+        // 原来写的是「登录后自动进入托盘，不弹窗」—— 这是纯操作说明：
+        // 开关本身就是「开机自启动」的全部含义，用户不需要被告知
+        // 它会进托盘、也不会弹窗。方案要求用布局和控件自解释，
+        // 而不是在每个开关下面都垫一句说明文字。
+        //
+        // 联动亮度那一行保留副标题，因为它在两种情况下承载的是**状态**
+        // （支持的数值 / 不支持的原因），不是说明。
+        y += LayoutSwitchRow(_startupSwitch, "开机自启动", null, y);
         y += 8;
         y += LayoutSwitchRow(_linkSwitch, "切换主题时联动亮度", GetLinkSubText(), y);
 
@@ -314,17 +324,27 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
     private string GetLightWindowText() =>
         $"浅色 {ArcControl.FormatMinute(_arc.StartMinute)} – {ArcControl.FormatMinute(_arc.EndMinute)}";
 
-    /// <summary>摆一行“标题 + 说明 + 开关”，返回这一行的高度。</summary>
-    private int LayoutSwitchRow(ToggleSwitch sw, string title, string subtitle, int top)
+    /// <summary>
+    /// 摆一行「标题 + 可选副标题 + 开关」，返回这一行的高度。
+    ///
+    /// <paramref name="subtitle"/> 传 null 时只摆标题、不占副标题的高度，
+    /// 整行缩短为单行高度；对应副标题控件隐藏而不是留空——
+    /// 否则会留下一块看不见的空白，把版面撑松。
+    /// </summary>
+    private int LayoutSwitchRow(ToggleSwitch sw, string title, string? subtitle, int top)
     {
         Size ts = TextRenderer.MeasureText(title, _tokens.FontSmPt);
-        Size ss = TextRenderer.MeasureText(subtitle, _tokens.FontXsPt);
+        bool hasSub = !string.IsNullOrEmpty(subtitle);
+        Size ss = hasSub
+            ? TextRenderer.MeasureText(subtitle!, _tokens.FontXsPt)
+            : Size.Empty;
 
-        // 行高由内容决定：标题 + 2px 间隙 + 说明 + 上下留白。
-        int rowH = ts.Height + 2 + ss.Height + 14;
+        // 行高由内容决定：有副标题就两行，没有就一行。
+        int contentH = hasSub ? ts.Height + 2 + ss.Height : ts.Height;
+        int rowH = contentH + 14;
 
-        // 标题行在顶部居中于开关；说明紧随其后。
-        int titleTop = top + (rowH - (ts.Height + 2 + ss.Height)) / 2;
+        // 标题行在整行里垂直居中；有副标题时说明紧随其后。
+        int titleTop = top + (rowH - contentH) / 2;
         int subTop = titleTop + ts.Height + 2;
 
         var titleLbl = GetOrCreateSubLabel(title);
@@ -337,9 +357,13 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         var subLbl = GetOrCreateSubLabel(title + "#sub");
         subLbl.Font = _tokens.FontXsPt;
         subLbl.ForeColor = _tokens.TextMuted;
-        subLbl.Text = subtitle;
-        subLbl.Location = new Point(PadX, subTop);
-        subLbl.Size = ss;
+        subLbl.Text = subtitle ?? string.Empty;
+        subLbl.Visible = hasSub;
+        if (hasSub)
+        {
+            subLbl.Location = new Point(PadX, subTop);
+            subLbl.Size = ss;
+        }
 
         // 开关靠右，在整行里垂直居中。
         sw.Location = new Point(
@@ -398,13 +422,25 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         public void EnableTransparency() => BackColor = Color.Transparent;
     }
 
+    /// <summary>
+    /// 联动亮度开关下方的副标题。
+    ///
+    /// 两种情况性质完全不同，不能混为一谈：
+    ///   - 显示器不支持 → 这是**状态**，用户必须知道，且要知道为什么开关是灰的；
+    ///   - 支持 → 显示两个主题各自记住的亮度。
+    ///
+    /// 原文案在支持时写成「深色 60% · 浅色 100%，自动记住你调过的值」。
+    /// 后半句是教学文案：用户拖一下滑条就会看到数值变化，不需要被告知
+    /// 「会自动记住」。方案要求避免这类解释性文字，因此删掉后[半句，
+    /// 只保留两个数值本身 —— 它们才是用户看一眼想知道的东西。
+    /// </summary>
     private string GetLinkSubText()
     {
         if (!_brightnessCapable)
         {
             return "当前显示器不支持调节亮度";
         }
-        return $"深色 {_config.DarkBrightness}% · 浅色 {_config.LightBrightness}%，自动记住你调过的值";
+        return $"深色 {_config.DarkBrightness}% · 浅色 {_config.LightBrightness}%";
     }
 
     /// <summary>

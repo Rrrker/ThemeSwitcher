@@ -139,6 +139,15 @@ public sealed class ToggleSwitch : Control
         {
             return;
         }
+        // 禁用状态必须真的禁用。
+        //
+        // 自绘控件不继承 Windows 默认的「Disabled 时丢弃鼠标输入」行为：
+        // 不显式判断的话，用户点一个看起来是灰的开关，值却会变——
+        // 界面上说的和实际行为不一致，这是最糟糕的一类交互问题。
+        if (!Enabled)
+        {
+            return;
+        }
         Focus();
         Checked = !Checked;
     }
@@ -149,6 +158,10 @@ public sealed class ToggleSwitch : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (!Enabled)
+        {
+            return;
+        }
         if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)
         {
             Checked = !Checked;
