@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
 using ThemeSwitcher.Core;
@@ -37,6 +39,7 @@ internal static class SelfTest
         TestConfigSaveReportsFailure();
         TestBrokenConfigPreserved();
         TestThemeValueConsistency();
+        TestStartupEntry();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -643,6 +646,111 @@ internal static class SelfTest
         finally
         {
             ThemeService.ReadValuesOverrideForTesting = null;
+        }
+    }
+
+    /// <summary>Run 启动项的隔离替身，仅内存存储，不碰真实注册表。</summary>
+    private sealed class FakeRunStore : IRunKeyStore
+    {
+        private readonly List<string> _order = new();
+        private readonly Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
+
+        public IReadOnlyList<string> GetValueNames() => _order.ToList();
+
+        public string? GetValue(string name) =>
+            _values.TryGetValue(name, out string? v) ? v : null;
+
+        public void SetValue(string name, string value)
+        {
+            if (!_values.ContainsKey(name))
+            {
+                _order.Add(name);
+            }
+            _values[name] = value;
+        }
+
+        public void DeleteValue(string name)
+        {
+            if (_values.Remove(name))
+            {
+                _order.RemoveAll(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        public int Count => _values.Count;
+    }
+
+    /// <summary>
+    /// 启动项必须始终只有一个正式值，且指向当前 exe。
+    ///
+    /// 覆盖四件事：重复开启不追加、换目录会更新路径、关闭后清空、
+    /// 只清理「名字带 ThemeSwitcher 且值指向 ThemeSwitcher.exe」的陈旧项，
+    /// 不误删其他软件的启动项。
+    /// </summary>
+    private static void TestStartupEntry()
+    {
+        Section("开机启动项");
+
+        const string exeA = @"C:\Apps\A\ThemeSwitcher.exe";
+        const string exeB = @"D:\Green\ThemeSwitcher\ThemeSwitcher.exe";
+
+        StartupService.StoreOverrideForTesting = new FakeRunStore();
+
+        try
+        {
+            var store = (FakeRunStore)StartupService.StoreOverrideForTesting;
+
+            // ---- 开启：写入一条 ----
+            StartupService.SetEnabled(true, exeA);
+            Check("开启后有一条启动项", store.Count == 1);
+            Check("启动项指向当前 exe",
+                (store.GetValue(StartupService.ValueName) ?? "").Contains(exeA));
+            Check("启动项带 --minimized 参数",
+                (store.GetValue(StartupService.ValueName) ?? "").Contains("--minimized"));
+            Check("IsEnabled 反映为已开启", StartupService.IsEnabled());
+
+            // ---- 重复开启：不应追加 ----
+            StartupService.SetEnabled(true, exeA);
+            StartupService.SetEnabled(true, exeA);
+            Check("重复开启仍然只有一条", store.Count == 1);
+
+            // ---- 换目录：路径更新而不是新增 ----
+            StartupService.SetEnabled(true, exeB);
+            Check("换目录后仍只有一条", store.Count == 1);
+            Check("换目录后路径已更新",
+                (store.GetValue(StartupService.ValueName) ?? "").Contains(exeB));
+            Check("旧路径不再出现",
+                !(store.GetValue(StartupService.ValueName) ?? "").Contains(exeA));
+
+            // ---- 关闭：删掉正式值 ----
+            StartupService.SetEnabled(false, exeB);
+            Check("关闭后没有启动项", !StartupService.IsEnabled());
+            Check("关闭后条目数为 0", store.Count == 0);
+
+            // ---- 陈旧项清理：只删该删的 ----
+            store.SetValue("ThemeSwitcherOld", "\"C:\\Old\\ThemeSwitcher.exe\" --minimized"); // 应删
+            store.SetValue("ThemeSwitcher", "\"C:\\Apps\\A\\ThemeSwitcher.exe\"");            // 正式值，应保留
+            store.SetValue("MyApp", "\"C:\\Apps\\MyApp\\MyApp.exe\"");                        // 无关，应保留
+            store.SetValue("ThemeSwitcherBackup", "\"C:\\Tools\\Other.exe\"");                // 名字像但值不对，应保留
+
+            // 关键一条：名字**完全不像** ThemeSwitcher，但值指向 ThemeSwitcher.exe。
+            // 这是用户自己起的快捷方式名字（比如「自动切主题」指向本程序）。
+            // 只按值判断的实现会把它误删 —— 那是在删用户自己的启动项。
+            store.SetValue("MyThemeTool", "\"C:\\Apps\\A\\ThemeSwitcher.exe\" --minimized");  // 应保留
+
+            StartupService.SetEnabled(true, exeB);
+
+            Check("陈旧启动项被清理", store.GetValue("ThemeSwitcherOld") == null);
+            Check("无关启动项被保留", store.GetValue("MyApp") != null);
+            Check("名字像但值不匹配的项被保留", store.GetValue("ThemeSwitcherBackup") != null);
+            Check("名字不像但指向本程序的用户启动项被保留",
+                store.GetValue("MyThemeTool") != null);
+            Check("正式值指向当前 exe",
+                (store.GetValue(StartupService.ValueName) ?? "").Contains(exeB));
+        }
+        finally
+        {
+            StartupService.StoreOverrideForTesting = null;
         }
     }
 
