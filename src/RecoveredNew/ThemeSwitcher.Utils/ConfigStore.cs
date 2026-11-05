@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using ThemeSwitcher.Models;
 
@@ -53,9 +54,59 @@ public static class ConfigStore
         catch (Exception ex)
         {
             Logger.Warn("读取配置失败，使用默认配置: " + ex.Message);
+            PreserveBrokenConfig();
             return new Config();
         }
     }
+
+    /// <summary>
+    /// 配置读坏了，先把原文件另存一份再回默认值。
+    ///
+    /// 为什么必须这么做：下一次保存会用默认值覆盖 config.json。
+    /// 如果坏文件不先备份，用户唯一的诊断证据就被我们自己抹掉了——
+    /// 之后想查「为什么设置突然全没了」已经无从下手。
+    ///
+    /// 备份命名带时间戳，不覆盖历史；清理只针对超过 5 份的旧备份，
+    /// 避免长期使用后目录里堆满文件。
+    /// </summary>
+    private static void PreserveBrokenConfig()
+    {
+        try
+        {
+            if (!File.Exists(ConfigPath))
+            {
+                return;
+            }
+
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            string broken = Path.Combine(AppPaths.Root, $"config.broken-{stamp}.json");
+            File.Copy(ConfigPath, broken, overwrite: true);
+            Logger.Warn("已保留损坏的配置文件副本: " + broken);
+
+            // 只保留最近 5 份，避免无限堆积。
+            var old = new DirectoryInfo(AppPaths.Root)
+                .GetFiles("config.broken-*.json")
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .Skip(5);
+            foreach (FileInfo f in old)
+            {
+                try
+                {
+                    f.Delete();
+                }
+                catch
+                {
+                    // 删不掉就算了，不能因为清理失败影响启动。
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("保留损坏配置副本失败: " + ex.Message);
+        }
+    }
+
+    /// <summary>
 
     /// <summary>
     /// 保存配置，**并告诉调用方到底成没成**。

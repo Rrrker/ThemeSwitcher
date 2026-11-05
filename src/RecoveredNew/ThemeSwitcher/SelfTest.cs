@@ -35,6 +35,7 @@ internal static class SelfTest
         TestPanelAffordances();
         TestFixedModeConsistency();
         TestConfigSaveReportsFailure();
+        TestBrokenConfigPreserved();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -544,6 +545,58 @@ internal static class SelfTest
             {
                 // 清理失败不影响测试结论。
             }
+        }
+    }
+
+    /// <summary>
+    /// 坏配置必须先备份再回默认值。
+    ///
+    /// 原来 Load 遇到坏 JSON 直接 `return new Config()`，什么都不留。
+    /// 而下一次保存会用默认值覆盖 config.json —— 用户唯一的诊断证据
+    /// 被我们自己抹掉了，之后想查「设置怎么突然全没了」无从下手。
+    /// </summary>
+    private static void TestBrokenConfigPreserved()
+    {
+        Section("坏配置保留");
+
+        string root = Utils.AppPaths.Root;
+        string configPath = Utils.ConfigStore.ConfigPath;
+
+        // 用独立子目录，绝不能碰用户真实配置。
+        string sandbox = System.IO.Path.Combine(root, "selftest-broken-" + Guid.NewGuid().ToString("N")[..8]);
+        string? originalRoot = root;
+
+        try
+        {
+            System.IO.Directory.CreateDirectory(sandbox);
+            Utils.AppPaths.OverrideRootForTesting(sandbox);
+
+            string badPath = Utils.ConfigStore.ConfigPath;
+            System.IO.File.WriteAllText(badPath, "{ 这不是合法 JSON ");
+
+            Config loaded = Utils.ConfigStore.Load();
+            Check("坏配置回落到默认值", loaded.Mode == ThemeMode.Auto);
+
+            string[] broken = System.IO.Directory.GetFiles(sandbox, "config.broken-*.json");
+            Check("坏配置被保留了一份副本", broken.Length == 1);
+
+            if (broken.Length == 1)
+            {
+                string content = System.IO.File.ReadAllText(broken[0]);
+                Check("副本内容与原坏文件一致", content.Contains("这不是合法 JSON"));
+            }
+
+            Check("坏文件本身没有被立刻覆盖", System.IO.File.Exists(badPath));
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("  测试异常: " + ex.Message);
+            Check("坏配置保留测试可执行", false);
+        }
+        finally
+        {
+            Utils.AppPaths.OverrideRootForTesting(originalRoot);
+            try { System.IO.Directory.Delete(sandbox, true); } catch { }
         }
     }
 
