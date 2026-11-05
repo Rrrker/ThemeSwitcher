@@ -41,6 +41,7 @@ internal static class SelfTest
         TestThemeValueConsistency();
         TestStartupEntry();
         TestDisabledControlsIgnoreInput();
+        TestSingleInstance();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -813,6 +814,48 @@ internal static class SelfTest
         Check("重新启用后开关可操作", toggle.Checked);
 
         host.Close();
+    }
+
+    /// <summary>
+    /// 单实例：重复启动只能有一个有效实例。
+    ///
+    /// 用一个**测试专用**的互斥体名在进程内反复验证，不去抢真实名称——
+    /// 那样会干扰用户正在运行的实例。
+    /// 正式名称固定不变这一点单独断言，防止有人改名导致接替不了旧版。
+    /// </summary>
+    private static void TestSingleInstance()
+    {
+        Section("单实例");
+
+        // 正式名称绝不能变：变了就接替不了旧版本，会出现新旧并存。
+        Check("正式互斥体名保持兼容",
+            SingleInstanceGuard.DefaultName == @"Global\ThemeSwitcher_SingleInstance_8F3A2E");
+
+        string testName = @"Local\ThemeSwitcher_SelfTest_" + Guid.NewGuid().ToString("N")[..8];
+
+        // ---- 第一个实例应拿到 ----
+        using (SingleInstanceGuard first = SingleInstanceGuard.Acquire(testName))
+        {
+            Check("第一个实例拿到独占权", first.IsFirstInstance);
+
+            // ---- 第二个实例应被挡住 ----
+            using (SingleInstanceGuard second = SingleInstanceGuard.Acquire(testName))
+            {
+                Check("第二个实例拿不到独占权", !second.IsFirstInstance);
+            }
+
+            // 第二个释放后，第一个仍应持有。
+            using (SingleInstanceGuard third = SingleInstanceGuard.Acquire(testName))
+            {
+                Check("第二个释放后第三个仍拿不到", !third.IsFirstInstance);
+            }
+        }
+
+        // ---- 全部释放后应能重新拿到（正常退出不留残留）----
+        using (SingleInstanceGuard afterRelease = SingleInstanceGuard.Acquire(testName))
+        {
+            Check("全部释放后可重新获取", afterRelease.IsFirstInstance);
+        }
     }
 
     // ---------------- 辅助 ----------------

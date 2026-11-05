@@ -11,8 +11,8 @@ namespace ThemeSwitcher;
 
 internal static class Program
 {
-    // 名称固定，与新旧版本一致。重复打开时不再创建第二个托盘图标。
-    private const string MutexName = @"Global\ThemeSwitcher_SingleInstance_8F3A2E";
+    // 互斥体名称见 SingleInstanceGuard.DefaultName（固定值，与新旧版本一致）。
+    // 不要在这里再放一份副本：两处名称一旦漂移，单实例就失效了。
 
     [STAThread]
     [SupportedOSPlatform("windows")]
@@ -75,10 +75,12 @@ internal static class Program
             return;
         }
 
-        using var singleInstance = new Mutex(initiallyOwned: true, MutexName, out bool createdNew);
-        if (!createdNew)
+        // 单实例门禁：拿不到独占权就立刻退出，
+        // 不注册启动项、不创建第二个托盘图标、也不改动配置。
+        using SingleInstanceGuard guard = SingleInstanceGuard.Acquire();
+        if (!guard.IsFirstInstance)
         {
-            // 已有实例正在运行，直接退出，不注册启动项，也不创建新托盘图标。
+            // 已有实例正在运行，直接退出。
             return;
         }
 
