@@ -59,10 +59,11 @@ ThemeSwitcher.exe --runtime-check
 # 编译
 pwsh -File build.ps1
 
-# 编译 + 逻辑自检
+# 编译 + 逻辑自检 + 深浅面板渲染校验
 pwsh -File build.ps1 -Verify
 
-# 编译 + 发布到 release/
+# 编译 + 发布到 release/，并自动做发布校验
+# （必备文件、SHA256SUMS.txt、启动 smoke test）
 pwsh -File build.ps1 -Publish
 ```
 
@@ -84,8 +85,9 @@ dotnet publish src/RecoveredNew/ThemeSwitcher.csproj -c Release -r win-x64 `
 界面是 WinForms 全自绘，靠读代码无法确认弧线、字号、间距是否正确，所以内置了几个命令行入口：
 
 ```powershell
-# 逻辑自检：时段边界、三种模式、亮度记忆、弧线几何反解、吸附、路径、配置规整
-# 共 54 项断言，全部通过返回 0，适合接进 CI
+# 逻辑自检：时段、模式、亮度记忆、弧线几何、配置迁移与损坏恢复、
+# 主题双值一致性、启动项、单实例、禁用控件、调度决策
+# 共 138 项断言，全部通过返回 0，适合接进 CI
 ThemeSwitcher.exe --self-test
 
 # 把面板离屏渲染成 PNG，用于核对版式
@@ -106,7 +108,7 @@ src/RecoveredNew/
   ThemeSwitcher/
     Program.cs              入口，含各命令行开关
     TrayApp.cs              托盘图标与右键菜单
-    SelfTest.cs             54 项逻辑自检
+    SelfTest.cs             138 项逻辑自检
     FormRenderer.cs         离屏渲染面板截图
     PathDiagnostics.cs      路径诊断
   ThemeSwitcher.Forms/

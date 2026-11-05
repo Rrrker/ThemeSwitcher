@@ -193,11 +193,27 @@ if ($Publish) {
     Write-Host ''
     Write-Host "已输出到 $out" -ForegroundColor Green
     Get-ChildItem $out -File |
+        Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
         Select-Object Name, @{ n = 'KB'; e = { [math]::Round($_.Length / 1KB, 1) } } |
         Sort-Object KB -Descending |
         Format-Table -AutoSize |
         Out-String -Width 80 |
         Write-Host
+
+    # 发布完必须校验：文件齐全、写出 SHA256 清单、能启动并退出。
+    # 只看「publish 退出码是 0」不足以证明产物可交付。
+    Write-Host ''
+    Write-Host '===== 发布校验 =====' -ForegroundColor Cyan
+    $verifyRelease = Join-Path $root 'tests\verify_release.ps1'
+    if (-not (Test-Path -LiteralPath $verifyRelease)) {
+        Write-Host "未找到发布校验脚本: $verifyRelease" -ForegroundColor Red
+        exit 1
+    }
+    & pwsh -NoProfile -File $verifyRelease -ReleaseDir $out
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '发布校验未通过' -ForegroundColor Red
+        exit $LASTEXITCODE
+    }
 }
 
 Write-Host ''
