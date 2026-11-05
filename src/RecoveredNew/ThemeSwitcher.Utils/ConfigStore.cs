@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using ThemeSwitcher.Models;
 
@@ -107,6 +108,21 @@ public static class ConfigStore
     }
 
     /// <summary>
+    /// 配置读写的互斥门。
+    ///
+    /// 为什么需要：<c>Config</c> 是可变对象，调度器在**线程池**线程读它，
+    /// 面板在 **UI 线程**改它（拖弧线、切模式、拖亮度）。
+    /// `int` / `bool` 的读写本身是原子的，不会崩溃，但
+    /// <c>LightStartMinutes</c> 与 <c>LightEndMinutes</c> 是一对，
+    /// 读方可能看到「新起点 + 旧终点」这种从未真实存在过的组合，
+    /// 于是按一个不可能存在的时段算出错误主题。
+    ///
+    /// 约定：任何「改一个以上字段」或「一次读一个以上字段」的代码
+    /// 都必须持有此门。单字段读写可以不加，但为省事统一加也无害。
+    /// </summary>
+    public static object Gate { get; } = new();
+
+    /// <summary>
     /// 保存配置，**并告诉调用方到底成没成**。
     ///
     /// 原来这里是 <c>void</c>：失败只写一行日志就吞掉了。
@@ -126,7 +142,19 @@ public static class ConfigStore
             string json = JsonSerializer.Serialize(config, JsonOpts);
 
             // 先写临时文件再整体替换，避免写到一半断电把配置弄坏。
-            File.WriteAllText(tmp, json);
+            //
+            // 仅靠 File.Move 只保证「改名」这一步是原子的，
+            // 不保证临时文件的内容真的落到了磁盘：操作系统可能还在写缓存里。
+            // 断电时会出现「名字换过来了、内容是空的/半截」。
+            // 因此显式 Flush(true)：把文件数据与元数据都刷到物理磁盘再改名。
+            using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+            {
+                writer.Write(json);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
             File.Move(tmp, ConfigPath, overwrite: true);
             return true;
         }

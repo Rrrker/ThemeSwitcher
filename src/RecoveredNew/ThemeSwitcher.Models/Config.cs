@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ThemeSwitcher.Models;
 
 /// <summary>主题模式。区别于“此刻实际是什么主题”，后者由 <see cref="Core.ThemeService"/> 读注册表得出。</summary>
@@ -26,12 +28,44 @@ public class Config
     // ---------------- 模式 ----------------
 
     /// <summary>主题模式：浅色 / 自动 / 深色。</summary>
-    public ThemeMode Mode { get; set; } = ThemeMode.Auto;
+    public ThemeMode Mode
+    {
+        get => _mode;
+        set
+        {
+            _mode = value;
+            // 记录「配置文件里确实写了 mode」。
+            // 用于决定旧字段 autoSwitchEnabled 还能不能覆盖它。
+            ModeWasExplicit = true;
+        }
+    }
+
+    private ThemeMode _mode = ThemeMode.Auto;
 
     /// <summary>
-    /// 兼容旧配置的只读视图：旧版只有“是否自动”这一个开关。
-    /// 保留是为了让 v1.1 的 config.json 能直接读进来，不用用户重新设置。
+    /// 反序列化时是否真的见到过 <c>mode</c> 字段。
+    ///
+    /// 有这个标记才能实现「新字段优先」：配置文件里两个字段同时存在时，
+    /// 必须让 mode 说了算，而不是取决于 JSON 里字段的先后顺序
+    /// （System.Text.Json 按出现顺序赋值，顺序不同结论就不同）。
     /// </summary>
+    [JsonIgnore]
+    public bool ModeWasExplicit { get; private set; }
+
+    /// <summary>
+    /// 兼容旧配置的**写入端**视图：旧版只有「是否自动」这一个开关。
+    ///
+    /// 保留它，是为了让 v1.1 的 config.json（只有 autoSwitchEnabled 字段）
+    /// 能被直接读进来，用户不用重新设置。
+    ///
+    /// 但**不能把它写回磁盘**：
+    ///   1. 它是派生值，写出去会和 Mode 形成两个事实来源；
+    ///   2. 反序列化时它的 setter 会改 Mode，导致「旧字段」悄悄覆盖新字段。
+    ///
+    /// 所以标记 [JsonIgnore]：读旧配置时由 LegacyAutoSwitchEnabled 承接，
+    /// 写新配置时只有 Mode。这样旧配置仍能迁移，新配置只有一个真相。
+    /// </summary>
+    [JsonIgnore]
     public bool AutoSwitchEnabled
     {
         get => Mode == ThemeMode.Auto;
@@ -45,6 +79,30 @@ public class Config
             {
                 // 从“自动”关掉时落到深色，与旧版的默认行为一致。
                 Mode = ThemeMode.Dark;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 只用于反序列化的旧字段入口：接住 v1.1 的 <c>autoSwitchEnabled</c>。
+    ///
+    /// 与 <see cref="AutoSwitchEnabled"/> 的区别：这个属性**只在读**时生效，
+    /// 序列化时不会写出（getter 返回 null 且带 JsonIgnore 条件）。
+    /// 用「仅 set 可见」的写法让 System.Text.Json 能赋值、但不参与写出。
+    /// </summary>
+    [JsonPropertyName("autoSwitchEnabled")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyAutoSwitchEnabled
+    {
+        get => null;   // 永不写出
+        set
+        {
+            // 新字段优先：配置里已经有 mode 时，旧字段不得再改它。
+            // 否则「两个字段同时存在」的结果会取决于 JSON 里的字段顺序，
+            // 同一个文件改个顺序就换了主题模式，属于不可接受的歧义。
+            if (value.HasValue && !ModeWasExplicit)
+            {
+                AutoSwitchEnabled = value.Value;
             }
         }
     }

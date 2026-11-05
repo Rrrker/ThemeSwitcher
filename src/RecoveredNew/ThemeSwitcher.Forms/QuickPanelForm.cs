@@ -137,7 +137,7 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
             _startupSwitch, _linkSwitch, _footHint, _exitLabel
         });
 
-        ApplyDarkTitleBar();
+        ApplyWindowChrome();
         LoadFromConfig();
         RefreshNow();
         LayoutChildren();
@@ -223,6 +223,13 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         _stateBadge.Size = new Size(48, 22);
         _stateBadge.Location = new Point(PadX, y);
         _stateBadge.BackColor = Color.Transparent;
+        // 必须先解绑再绑。
+        //
+        // LayoutChildren 会被构造、RefreshFromConfig()、ShowNearAnchor() 反复调用，
+        // 裸 `+=` 会让同一个处理器挂上一次又一次：每次重排都多一份订阅，
+        // 最终一次重绘会触发 N 次 PaintBadge。这是典型的事件订阅泄漏，
+        // 而且因为结果看起来「还是画对了」而极难察觉。
+        _stateBadge.Paint -= PaintBadge;
         _stateBadge.Paint += PaintBadge;
 
         _stateSub.Font = _tokens.FontXsPt;
@@ -311,6 +318,15 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
 
     private void OnExitLabelClick(object? sender, EventArgs e) =>
         ExitRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// 仅测试用：暴露状态徽章控件。
+    ///
+    /// 为什么需要：徽章文字是「浅色」/「深色」，而面板里还有别的 Label
+    /// 也包含这两个词（时段摘要、固定模式副标题）。按文字递归查找会拿错控件，
+    /// 导致断言在错的控件上跑——那比没有断言更糟。
+    /// </summary>
+    internal Control StateBadgeForTesting => _stateBadge;
 
     /// <summary>
     /// 底栏左侧文字：浅色时段的确切起止。
@@ -809,9 +825,16 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         {
             return;
         }
-        _config.LightStartMinutes = _arc.StartMinute;
-        _config.LightEndMinutes = _arc.EndMinute;
-        _config.NormalizeRange();
+
+        // 两个时段字段必须成对更新，且不能被调度器读到中间态。
+        // 调度器在线程池上同样走 ConfigStore.Gate 读这一对值。
+        lock (ConfigStore.Gate)
+        {
+            _config.LightStartMinutes = _arc.StartMinute;
+            _config.LightEndMinutes = _arc.EndMinute;
+            _config.NormalizeRange();
+        }
+
         SaveConfig();
         UpdateStateText();
         SettingsChanged?.Invoke(this, EventArgs.Empty);
@@ -1014,7 +1037,15 @@ public sealed class QuickPanelForm : Form, IBackdropProvider
         _draggingWindow = false;
     }
 
-    private void ApplyDarkTitleBar()
+    /// <summary>
+    /// 窗口外观的 Win32 修整。
+    ///
+    /// 原名 ApplyDarkTitleBar 名不副实：它只设了圆角，从没设置过深色标题栏。
+    /// 这个面板是 FormBorderStyle.None 自绘标题栏，根本没有系统标题栏可着色，
+    /// 所以「深色标题栏」对这个窗口没有意义。改成如实的名字，
+    /// 免得后面的人以为深色外观依赖这里。
+    /// </summary>
+    private void ApplyWindowChrome()
     {
         // 无边框窗口也用得上：影响阴影与系统绘制的对话框底色。
         try

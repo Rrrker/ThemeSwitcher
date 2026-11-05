@@ -231,6 +231,18 @@ public sealed class SliderControl : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+
+        // 禁用时同样要挡键盘。
+        //
+        // 鼠标路径 In OnMouseDown 已经判断了 Enabled，但键盘漏了：
+        // 用 Tab 把焦点移到灰掉的滑条上按方向键，值仍会变、
+        // 还会触发 ValueChanged 去改真实亮度并写配置。
+        // ToggleSwitch 在同一轮里已经补过，这里是同类遗漏。
+        if (!Enabled)
+        {
+            return;
+        }
+
         int step = e.Shift ? 10 : 5;
         if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down)
         {

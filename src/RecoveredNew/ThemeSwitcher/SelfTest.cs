@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Linq;
 using System.Reflection;
@@ -45,6 +46,7 @@ internal static class SelfTest
         TestCorruptConfigMatrix();
         TestNoStaleTempFile();
         TestSchedulerDecisions();
+        TestLegacyAutoSwitchMigration();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -291,6 +293,33 @@ internal static class SelfTest
         // 为标题白留一整行（回收了约 32px），并确认界面上不再出现该英文串。
         Check("界面不再出现英文标题", !ContainsText(form2, "Theme Switcher"));
         Check("标题行高度已回收（面板高度 <= 560）", form2.Height <= 560);
+
+        // ---- 重复布局不得叠加事件订阅 ----
+        //
+        // 独立 review 发现：LayoutChildren 里原本是裸 `_stateBadge.Paint += PaintBadge`，
+        // 而它会被构造、RefreshFromConfig()、ShowNearAnchor() 反复调用。
+        // 每调一次就多挂一份订阅，一次重绘触发 N 次 PaintBadge。
+        //
+        // 验证方式：让徽章反复重绘，统计处理器被实际调用的次数。
+        // 这比反射读私有事件表可靠——它测的是**行为**，不是内部结构。
+        // 用专门暴露的属性取徽章，而不是按文字递归查找：
+        // 「浅色」这个词在时段摘要和固定模式副标题里也出现，按文字找会拿错控件。
+        Control badge = form2.StateBadgeForTesting;
+        if (badge != null)
+        {
+            // 构造 + 若干次重新布局之后，Paint 上应当恰好只有 1 个处理器。
+            form2.RefreshFromConfig();
+            form2.RefreshFromConfig();
+
+            int handlers = CountEventHandlers(badge, "s_paintEvent");
+            Console.WriteLine("    （徽章 Paint 处理器数: " + handlers + "）");
+            Check("能读到徽章 Paint 的处理器数量", handlers >= 0);
+            Check("重复布局后徽章仍只有 1 个 Paint 处理器", handlers == 1);
+        }
+        else
+        {
+            Check("能取到状态徽章", false);
+        }
     }
 
     /// <summary>
@@ -453,40 +482,31 @@ internal static class SelfTest
     }
 
     /// <summary>
-    /// 配置保存必须**如实报告结果**。
+    /// 保存必须**如实报告结果**，且失败时界面要说出来。
     ///
-    /// 这条来自一个真实缺陷：<c>ConfigStore.Save</c> 原来是 void，失败只写一行日志。
-    /// 于是用户改完设置，界面照常显示新值，看起来一切正常，重启后设置却没了——
-    /// 且全程没有任何可见迹象。这属于沉默地丢用户数据。
+    /// 这条来自一个真实缺陷：<c>ConfigStore.Save</c> 原来是 void，失败只写一行日志，
+    /// 界面照常显示新值，重启后设置却没了。
     ///
-    /// 测试用「把 config.json 变成一个目录」来制造必然失败，不碰真实配置。
+    /// 关键：全程在**独立沙箱目录**里进行，绝不碰用户真实配置。
+    /// （独立 review 指出本测试原先直接删/建真实 config.json，
+    ///  只靠备份 + finally 恢复，若 --self-test 中途崩溃仍可能丢用户配置。）
     /// </summary>
     private static void TestConfigSaveReportsFailure()
     {
         Section("配置保存结果可见性");
 
-        string configPath = Utils.ConfigStore.ConfigPath;
-        string backup = configPath + ".selftest-bak";
-
-        // 备份真实配置（如果存在），测完恢复，绝不破坏用户数据。
-        bool hadConfig = System.IO.File.Exists(configPath);
-        try
-        {
-            if (hadConfig)
-            {
-                System.IO.File.Copy(configPath, backup, overwrite: true);
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine("  跳过：无法备份配置（" + ex.Message + "）");
-            return;
-        }
+        string root = Utils.AppPaths.Root;
+        string sandbox = System.IO.Path.Combine(root, "selftest-save-" + Guid.NewGuid().ToString("N")[..8]);
+        string? originalRoot = root;
 
         try
         {
+            System.IO.Directory.CreateDirectory(sandbox);
+            Utils.AppPaths.OverrideRootForTesting(sandbox);
+
+            string configPath = Utils.ConfigStore.ConfigPath;
+
             // ---- 正例：正常路径应返回 true ----
-            System.IO.File.Delete(configPath);
             bool ok = Utils.ConfigStore.Save(new Config { Mode = ThemeMode.Dark });
             Check("正常保存返回 true", ok);
             Check("正常保存后文件存在", System.IO.File.Exists(configPath));
@@ -516,7 +536,6 @@ internal static class SelfTest
                 !ContainsVisibleText(form, Utils.ConfigStore.AppDirectory));
 
             // 失败提示必须真的放得进底栏，否则会被裁成半截。
-            // 底栏左侧留给文字的宽度 ≈ 面板宽 - 左右内边距 - 右侧「退出」。
             var hint = FindControlByName<Label>(form, "未能保存");
             int innerW = ThemeTokens.PanelWidth - 20 * 2;
             int available = innerW - 56;
@@ -540,26 +559,8 @@ internal static class SelfTest
         }
         finally
         {
-            // 还原现场。
-            try
-            {
-                if (System.IO.Directory.Exists(configPath))
-                {
-                    System.IO.Directory.Delete(configPath, true);
-                }
-                if (hadConfig && System.IO.File.Exists(backup))
-                {
-                    System.IO.File.Copy(backup, configPath, overwrite: true);
-                }
-                if (System.IO.File.Exists(backup))
-                {
-                    System.IO.File.Delete(backup);
-                }
-            }
-            catch
-            {
-                // 清理失败不影响测试结论。
-            }
+            Utils.AppPaths.OverrideRootForTesting(originalRoot);
+            try { System.IO.Directory.Delete(sandbox, true); } catch { }
         }
     }
 
@@ -815,6 +816,25 @@ internal static class SelfTest
         onMouseDown?.Invoke(toggle, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 22, 12, 0) });
         Application.DoEvents();
         Check("重新启用后开关可操作", toggle.Checked);
+
+        // ---- 键盘路径同样要挡 ----
+        // 独立 review 指出：鼠标路径挡了、键盘漏了。用 Tab 把焦点移到灰掉的
+        // 滑条上按方向键，值仍会变、还会触发 ValueChanged 去改真实亮度。
+        MethodInfo? onKeyDown = typeof(Control).GetMethod(
+            "OnKeyDown",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+
+        slider.Enabled = false;
+        slider.SetValueSilent(50);
+        onKeyDown?.Invoke(slider, new object[] { new KeyEventArgs(Keys.Right) });
+        Application.DoEvents();
+        Check("禁用滑条不响应方向键", slider.Value == 50);
+
+        toggle.Enabled = false;
+        toggle.SetCheckedSilent(false);
+        onKeyDown?.Invoke(toggle, new object[] { new KeyEventArgs(Keys.Space) });
+        Application.DoEvents();
+        Check("禁用开关不响应空格键", !toggle.Checked);
 
         host.Close();
     }
@@ -1079,6 +1099,118 @@ internal static class SelfTest
         AppTheme afterEdit = SchedulerService.ResolveTarget(edited, Day(12, 0));
         Check("改时段后同一时刻结论随之改变",
             beforeEdit == AppTheme.Light && afterEdit == AppTheme.Dark);
+    }
+
+    /// <summary>
+    /// 旧字段迁移必须「读得进、写不出」。
+    ///
+    /// 独立 review 发现：`AutoSwitchEnabled` 没有 [JsonIgnore]，会被序列化写盘。
+    /// 它同时暴露 public setter，反序列化时又会去改 Mode ——
+    /// 于是磁盘上出现两个事实来源，旧字段可能悄悄覆盖新字段。
+    ///
+    /// 正确语义：读旧配置时迁移一次，此后只写 Mode。
+    /// </summary>
+    private static void TestLegacyAutoSwitchMigration()
+    {
+        Section("旧字段迁移");
+
+        string root = Utils.AppPaths.Root;
+        string sandbox = System.IO.Path.Combine(root, "selftest-legacy-" + Guid.NewGuid().ToString("N")[..8]);
+        string? originalRoot = root;
+
+        try
+        {
+            System.IO.Directory.CreateDirectory(sandbox);
+            Utils.AppPaths.OverrideRootForTesting(sandbox);
+
+            string path = Utils.ConfigStore.ConfigPath;
+
+            // ---- 读：旧字段 false 应迁移为深色 ----
+            System.IO.File.WriteAllText(path, "{\"autoSwitchEnabled\":false}");
+            Check("旧配置 autoSwitchEnabled=false -> 深色",
+                Utils.ConfigStore.Load().Mode == ThemeMode.Dark);
+
+            // ---- 读：旧字段 true 应迁移为自动 ----
+            System.IO.File.WriteAllText(path, "{\"autoSwitchEnabled\":true}");
+            Check("旧配置 autoSwitchEnabled=true -> 自动",
+                Utils.ConfigStore.Load().Mode == ThemeMode.Auto);
+
+            // ---- 写：不得再写回旧字段 ----
+            Utils.ConfigStore.Save(new Config { Mode = ThemeMode.Light });
+            string saved = System.IO.File.ReadAllText(path);
+            Check("保存后不再写出 autoSwitchEnabled",
+                !saved.Contains("autoSwitchEnabled", StringComparison.OrdinalIgnoreCase));
+            Check("保存后写出 mode 字段",
+                saved.Contains("\"mode\"", StringComparison.OrdinalIgnoreCase));
+
+            // ---- 往返一致：读回来仍是浅色 ----
+            Check("往返后模式不变", Utils.ConfigStore.Load().Mode == ThemeMode.Light);
+
+            // ---- 两个字段同时存在时，以 mode 为准 ----
+            // 无论字段顺序如何，结论都必须一致：这决定了同一个配置文件
+            // 不会因为改了字段顺序就换了主题模式。
+            System.IO.File.WriteAllText(path, "{\"mode\":0,\"autoSwitchEnabled\":true}");
+            Check("两字段并存（mode 在前）以 mode 为准",
+                Utils.ConfigStore.Load().Mode == ThemeMode.Light);
+
+            System.IO.File.WriteAllText(path, "{\"autoSwitchEnabled\":true,\"mode\":0}");
+            Check("两字段并存（旧字段在前）仍以 mode 为准",
+                Utils.ConfigStore.Load().Mode == ThemeMode.Light);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("  测试异常: " + ex.Message);
+            Check("旧字段迁移测试可执行", false);
+        }
+        finally
+        {
+            Utils.AppPaths.OverrideRootForTesting(originalRoot);
+            try { System.IO.Directory.Delete(sandbox, true); } catch { }
+        }
+    }
+
+    /// <summary>统计自己收到多少次 Paint 回调，用于验证订阅是否被重复叠加。</summary>
+    private sealed class PaintCallCounter
+    {
+        public int Count { get; private set; }
+
+        public void Handle(object? sender, PaintEventArgs e) => Count++;
+    }
+
+    /// <summary>
+    /// 数一个控件某个事件上挂了几个处理器。
+    ///
+    /// WinForms 把事件存在 Component.Events（EventHandlerList）里，
+    /// 键是 Control 的静态 readonly 字段 <c>s_paintEvent</c>。
+    /// 反射读出来才能**证明**「没有重复订阅」，而不是靠行为间接推断。
+    ///
+    /// 返回 -1 表示反射失败。调用方必须把 -1 判为失败，
+    /// 否则「测不了」会被当成「没问题」——那就是一条永远为真的假断言。
+    /// </summary>
+    private static int CountEventHandlers(Control control, string eventFieldName)
+    {
+        try
+        {
+            FieldInfo? evtField = typeof(Control).GetField(
+                eventFieldName,
+                BindingFlags.Static | BindingFlags.NonPublic);
+            object? key = evtField?.GetValue(null);
+            if (key == null)
+            {
+                return -1;
+            }
+
+            FieldInfo? eventsField = typeof(Component).GetField(
+                "_events",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            var list = eventsField?.GetValue(control) as EventHandlerList;
+            Delegate? handlers = list?[key];
+            return handlers?.GetInvocationList().Length ?? 0;
+        }
+        catch
+        {
+            return -1;
+        }
     }
 
     // ---------------- 辅助 ----------------

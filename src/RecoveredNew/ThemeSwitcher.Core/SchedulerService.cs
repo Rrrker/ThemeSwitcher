@@ -147,7 +147,18 @@ public sealed class SchedulerService : IDisposable
             try
             {
                 DateTime now = DateTime.Now;
-                AppTheme target = ResolveTarget(_config, now);
+
+                // 在配置门上完成「读配置 → 算目标」这一整段。
+                //
+                // 单独读一个 int 是原子的，但 LightStartMinutes 与
+                // LightEndMinutes 是一对：UI 线程拖弧线时两个字段会被依次改写，
+                // 不加锁就可能读到「新起点 + 旧终点」这种从未存在过的组合，
+                // 进而算出错误的主题。锁定整段读，保证看到的是自洽快照。
+                AppTheme target;
+                lock (ConfigStore.Gate)
+                {
+                    target = ResolveTarget(_config, now);
+                }
 
                 // 用 IsThemeApplied 而不是 GetCurrentTheme：
                 // 写入时同时改 AppsUseLightTheme 和 SystemUsesLightTheme，

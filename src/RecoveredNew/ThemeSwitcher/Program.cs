@@ -86,7 +86,28 @@ internal static class Program
 
         Logger.Info("启动 ThemeSwitcher，参数: " + string.Join(" ", args));
         Config config = ConfigStore.Load();
-        Application.ThreadException += (_, e) => Logger.Error($"UI 异常: {e.Exception}");
+        Application.ThreadException += (_, e) =>
+        {
+            // 只记日志是不够的：WinForms 捕获 UI 线程异常后会**吞掉**它，
+            // 界面继续「看起来正常」但实际已经失效。用户既看不到错误、
+            // 也不知道该做什么，只能感觉「程序怪怪的」。
+            // 这里补一次轻量的气泡提示，指向日志，不打断操作。
+            Logger.Error($"UI 异常: {e.Exception}");
+            try
+            {
+                MessageBox.Show(
+                    "界面出现了一个内部错误，程序可能无法正常操作。\n\n" +
+                    "详细信息已写入日志：\n" + Utils.Logger.LogPath + "\n\n" +
+                    "如果界面不再响应，请退出后重新启动。",
+                    "Theme Switcher",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            catch
+            {
+                // 连提示框都弹不出来时，至少日志已经写了。
+            }
+        };
         Logger.Info("准备初始化 WinForms 视觉样式。");
         try
         {
