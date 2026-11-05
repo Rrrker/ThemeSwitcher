@@ -22,6 +22,21 @@ public static class AppPaths
 {
     private const string FolderName = "ThemeSwitcher";
 
+    /// <summary>
+    /// 数据目录覆盖环境变量名。
+    ///
+    /// 用途有两类：
+    ///   1. **测试隔离**：门禁跑 smoke test / 自检时，绝不能往用户真实的
+    ///      <c>%APPDATA%\ThemeSwitcher\app.log</c> 里追加记录，否则用户
+    ///      真正要排查的「上次睡眠唤醒」日志会被测试启动日志淹没；
+    ///   2. **便携使用**：把数据放在 exe 旁边，不写用户漫游目录。
+    ///
+    /// 注意不能靠改 <c>APPDATA</c> 环境变量来实现：
+    /// <c>Environment.GetFolderPath</c> 走的是 Shell API / 用户配置，
+    /// 不读该环境变量，改了也不生效。
+    /// </summary>
+    public const string DataDirEnvironmentVariable = "THEMESWITCHER_DATA_DIR";
+
     private static string? _root;
 
     /// <summary>
@@ -44,6 +59,14 @@ public static class AppPaths
 
     private static string Resolve()
     {
+        // 0) 显式覆盖（测试隔离 / 便携模式）。最高优先级：
+        //    调用方明说了要放哪，就不该再被系统目录抢走。
+        string? overridden = SafeConfiguredRoot();
+        if (overridden != null)
+        {
+            return overridden;
+        }
+
         // 1) 漫游 AppData（正常情况）
         string roaming = SafeFolder(Environment.SpecialFolder.ApplicationData);
         if (roaming != null)
@@ -74,6 +97,32 @@ public static class AppPaths
 
         // 4) 临时目录兜底
         return Ensure(Path.Combine(Path.GetTempPath(), FolderName));
+    }
+
+    /// <summary>
+    /// 读取 <see cref="DataDirEnvironmentVariable"/> 指定的目录。
+    /// 只接受绝对路径；非法或不存在就返回 null，继续走常规降级链。
+    /// </summary>
+    private static string? SafeConfiguredRoot()
+    {
+        try
+        {
+            string? raw = Environment.GetEnvironmentVariable(DataDirEnvironmentVariable);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return null;
+            }
+            if (!Path.IsPathRooted(raw))
+            {
+                // 相对路径的含义取决于当前工作目录，对托盘程序不可靠。
+                return null;
+            }
+            return Ensure(raw);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -116,3 +165,4 @@ public static class AppPaths
         return Path.GetFullPath(path);
     }
 }
+

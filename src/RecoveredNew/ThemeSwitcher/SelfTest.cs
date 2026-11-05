@@ -47,6 +47,7 @@ internal static class SelfTest
         TestNoStaleTempFile();
         TestSchedulerDecisions();
         TestLegacyAutoSwitchMigration();
+        TestDataDirOverride();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -1210,6 +1211,67 @@ internal static class SelfTest
         catch
         {
             return -1;
+        }
+    }
+
+    /// <summary>
+    /// 数据目录必须能被显式覆盖（测试隔离 / 便携模式的前提）。
+    ///
+    /// 这条来自一个真实疏漏：门禁每次跑 smoke test 都会往用户真实的
+    /// %APPDATA%\ThemeSwitcher\app.log 追加启动记录。原因是 Program.Main
+    /// 在解析参数之前就写了启动横幅。改 APPDATA 环境变量没用——
+    /// Environment.GetFolderPath 不读它。因此必须有程序自己的覆盖入口。
+    /// </summary>
+    private static void TestDataDirOverride()
+    {
+        Section("数据目录覆盖");
+
+        // 环境变量名是公开契约，改名会让已有脚本失效。
+        Check("覆盖用环境变量名固定",
+            Utils.AppPaths.DataDirEnvironmentVariable == "THEMESWITCHER_DATA_DIR");
+
+        string sandbox = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            "sws-datadir-" + Guid.NewGuid().ToString("N")[..8]);
+
+        try
+        {
+            string? previous = Environment.GetEnvironmentVariable(
+                Utils.AppPaths.DataDirEnvironmentVariable);
+            Environment.SetEnvironmentVariable(
+                Utils.AppPaths.DataDirEnvironmentVariable, sandbox);
+
+            try
+            {
+                Utils.AppPaths.OverrideRootForTesting(null);   // 清掉内部缓存后重解析
+                string resolved = Utils.AppPaths.Root;
+
+                Check("覆盖后数据目录指向指定位置",
+                    string.Equals(
+                        System.IO.Path.GetFullPath(resolved),
+                        System.IO.Path.GetFullPath(sandbox),
+                        StringComparison.OrdinalIgnoreCase));
+
+                // 只断言 Root 本身即可。
+                //
+                // 不要再断言 LogPath：Logger.LogPath 是 _activePath ?? 默认值，
+                // 而 _activePath 在本进程早期写入过日志后就被固定成当时的路径。
+                // 换句话说它反映的是「实际正在用的日志」，不是「按当前 Root 算出的路径」，
+                // 在同一个进程里切换 Root 后它本就不会变。拿它做断言会测错对象。
+                Check("覆盖后配置路径基于该目录",
+                    Utils.ConfigStore.ConfigPath.StartsWith(
+                        resolved, StringComparison.OrdinalIgnoreCase));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(
+                    Utils.AppPaths.DataDirEnvironmentVariable, previous);
+                Utils.AppPaths.OverrideRootForTesting(null);
+            }
+        }
+        finally
+        {
+            try { System.IO.Directory.Delete(sandbox, true); } catch { }
         }
     }
 

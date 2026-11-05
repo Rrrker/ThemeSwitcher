@@ -102,13 +102,46 @@ Write-Host '===== 编译 =====' -ForegroundColor Cyan
 # 如果用 git checkout / 还原备份等方式拿回一个**时间戳更旧**的源文件
 # （内容已经改了，但 mtime 比 dll 早），MSBuild 会判定「不需要重编」，
 # 于是门禁跑的是**旧 dll**——测试全绿，但你测的根本不是刚改的代码。
-# 这种假绿比红测危险得多，所以这里宁可每次多花几秒做一次全量编译。
 Remove-Item -LiteralPath $dll -Force -ErrorAction SilentlyContinue
 
-& $dotnet build $proj --configuration Release --nologo -p:UseSharedCompilation=false
-if ($LASTEXITCODE -ne 0) {
+# 必须用 Rebuild（全量），不能只删 bin 里的 dll。
+#
+# 又一个坑：MSBuild 判断「是否重新编译」看的是 **obj 中间产物**，
+# 不是 bin 里的最终 dll。只删 bin\...\ThemeSwitcher.dll 时，它会把 obj 里
+# 现成的 dll 直接复制过去，**不重新编译** —— 于是编译器一条 warning 都不输出，
+# 门禁显示「0 个警告」，看起来比基线还干净。这是典型的「用错误的方式得到好结果」。
+# 用 -t:Rebuild 才能真正重编并暴露全部警告。
+$buildLog = & $dotnet build $proj --configuration Release --nologo `
+    -t:Rebuild -p:UseSharedCompilation=false 2>&1
+$buildExit = $LASTEXITCODE
+$buildLog | Write-Output
+
+if ($buildExit -ne 0) {
     Write-Host '编译失败' -ForegroundColor Red
-    exit $LASTEXITCODE
+    exit $buildExit
+}
+
+# 统计警告数并与基线比对。
+#
+# 方案要求「不引入未解释的新 warning」——那就必须有数字，不能靠人看输出。
+# 新警告说明有人引入了可空/互操作问题，必须当轮解释或修复。
+#
+# 注意：MSBuild 会把每条警告重复输出两次（一次在编译过程中、一次在汇总里），
+# 直接计数会翻倍。这里按「文件:行号: 代码」去重后再统计。
+# 不用 Summary 行的「N 个警告」，因为那个数字不受 -t:Rebuild 影响时也要可信。
+$warningCount = ($buildLog |
+    Select-String -Pattern '([^\\/:]+\.cs)\((\d+),(\d+)\): warning ([A-Z]+\d+)' -AllMatches |
+    ForEach-Object { $_.Matches } |
+    ForEach-Object { "{0}:{1}:{2}" -f $_.Groups[1].Value, $_.Groups[2].Value, $_.Groups[4].Value } |
+    Sort-Object -Unique).Count
+$WarningBaseline = 9
+
+Write-Host ''
+Write-Host ("警告数: {0}（基线 {1}）" -f $warningCount, $WarningBaseline) -ForegroundColor Cyan
+if ($warningCount -gt $WarningBaseline) {
+    Write-Host ("新增了 {0} 个警告，必须解释或修复后重新提交。" -f ($warningCount - $WarningBaseline)) -ForegroundColor Red
+    $buildLog | Select-String -Pattern ': warning [A-Z]+\d+' | Select-Object -Unique | Write-Host
+    exit 1
 }
 
 # 确认产物确实是这一次生成的。缺失或过旧都说明编译没真正发生。

@@ -94,8 +94,28 @@ New-Item -ItemType Directory -Path $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR -Force | 
 
 $outFile = Join-Path $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR ('verify-' + [guid]::NewGuid().ToString('N') + '.txt')
 
-$proc = Start-Process -FilePath $exe -ArgumentList '--verify-only' -PassThru -WindowStyle Hidden `
-    -RedirectStandardOutput $outFile -RedirectStandardError ($outFile + '.err')
+# 用显式数据目录覆盖跑 smoke test。
+#
+# 为什么必须隔离：`--verify-only` 虽然不建托盘、不写配置，但 Program.Main
+# 在参数解析之前就调用了 Logger.WriteStartupBanner()，会往**用户真实**
+# %APPDATA%\ThemeSwitcher\app.log 追加一条启动记录。
+# 门禁每次运行都污染用户日志，长期下来真正的「睡眠唤醒」记录会被淹没。
+#
+# 注意：不能靠改 APPDATA 环境变量——Environment.GetFolderPath 不读它。
+# 必须用程序自己的 THEMESWITCHER_DATA_DIR 覆盖。
+$sandboxAppData = Join-Path $root '.tmp\smoke-appdata'
+New-Item -ItemType Directory -Path $sandboxAppData -Force | Out-Null
+$savedDataDir = $env:THEMESWITCHER_DATA_DIR
+$env:THEMESWITCHER_DATA_DIR = Join-Path $sandboxAppData 'ThemeSwitcher'
+
+try {
+    $proc = Start-Process -FilePath $exe -ArgumentList '--verify-only' -PassThru -WindowStyle Hidden `
+        -RedirectStandardOutput $outFile -RedirectStandardError ($outFile + '.err')
+}
+finally {
+    if ($null -eq $savedDataDir) { Remove-Item Env:\THEMESWITCHER_DATA_DIR -ErrorAction SilentlyContinue }
+    else { $env:THEMESWITCHER_DATA_DIR = $savedDataDir }
+}
 
 if (-not $proc.WaitForExit(20000)) {
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue

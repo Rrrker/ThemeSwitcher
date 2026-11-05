@@ -2,9 +2,9 @@
 
 - **执行日期**：2026-11-06（北京时间）
 - **版本**：1.2.0 → **1.3.0**
-- **轮次**：17 轮（16 个功能/修复轮 + 本报告）
-- **提交范围**：`903145d..e759cb8`，共 18 个提交（含 2 个状态文档同步）
-- **自检规模**：54 项 → **149 项**
+- **轮次**：17 轮（16 个功能/修复轮 + 收尾）
+- **提交范围**：`903145d..HEAD`，共 20 个提交
+- **自检规模**：54 项 → **152 项**
 
 ---
 
@@ -12,7 +12,7 @@
 
 本轮把「界面上看到的」与「程序实际行为」对齐，并让验证手段本身变得可信：
 修掉 9 个**会导致用户可见错误行为**的缺陷（含 2 个会沉默丢配置、1 个会误退出程序、
-1 个会让主题永不自动纠正），把自检从 54 项扩到 149 项，且每条修复都做过
+1 个会让主题永不自动纠正），把自检从 54 项扩到 152 项，且每条修复都做过
 **反向注入验证**（故意改回旧行为，确认断言会报错）。
 
 没有新增功能，没有引入任何新依赖，没有改动真实系统主题/自启动/配置。
@@ -42,11 +42,17 @@
 - `--render-panel` 失败仍返回退出码 0；
 - `build.ps1 -Verify` **根本没跑渲染**；
 - `build.ps1` 按进程名无条件杀进程，会**误杀用户正在用的正式版**；
-- 用备份还原源码后 mtime 比 dll 旧，MSBuild 跳过重编，**门禁跑的是旧 dll**。
+- 用备份还原源码后 mtime 比 dll 旧，MSBuild 跳过重编，**门禁跑的是旧 dll**；
+- 只删 bin 里的 dll 时 MSBuild 直接用 obj 现成产物、**根本不重新编译**，
+  于是永远显示「0 个警告」，新警告永远发现不了；
+- 每次跑门禁都往**用户真实** `app.log` 追加启动记录（本次会话共 21 条），
+  会淹没用户要排查的睡眠唤醒日志。
 
-现在 `-Verify` 覆盖：编译 → 149 项自检 → 深浅渲染产物校验（存在/大小/PNG 头）；
+现在 `-Verify` 覆盖：全量编译（`-t:Rebuild`）→ 警告数比对基线 → 152 项自检
+→ 深浅渲染产物校验（存在/大小/PNG 头）；
 `-Publish` 自动做必备文件、SHA256 清单、启动 smoke test。
 进程清理只作用于本项目 `bin` 目录下的实例（两条分支都实测验证过）。
+smoke test 使用隔离数据目录，用户日志零写入（跑前后比对字节数与时间戳）。
 
 ### 2.3 界面收敛
 
@@ -76,8 +82,8 @@
 ```
 pwsh -NoProfile -File .\build.ps1 -Verify -Publish
   编译        : 0 error，9 warning（与基线一致，未新增）
-  逻辑自检    : 通过 149，失败 0
-  深浅渲染    : light 19.9 KB / dark 19.7 KB（372x527），均为本次生成且 PNG 头有效
+  逻辑自检    : 通过 152，失败 0
+  深浅渲染    : light 19.3 KB / dark 19.1 KB（372x527），均为本次生成且 PNG 头有效
   发布校验    : 必备文件齐全、SHA256SUMS.txt 已生成、启动 smoke test 退出码 0
   总退出码    : 0
 ```
@@ -99,6 +105,7 @@ pwsh -NoProfile -File .\build.ps1 -Verify -Publish
 | 12 | 124 | 损坏配置矩阵 |
 | 13 | 138 | 调度决策 |
 | 16 | 149 | 审查返修 + 旧字段迁移 |
+| 17 | 152 | 数据目录覆盖 + 警告门禁 |
 
 ### 3.3 反向注入验证记录
 
@@ -127,12 +134,12 @@ pwsh -NoProfile -File .\build.ps1 -Verify -Publish
 SHA256（`release/SHA256SUMS.txt`）：
 
 ```
-b6357e226346f403d935c899be9751303efb502c4bc2c4fac45885d1c22b87c9  ThemeSwitcher.exe
-d20c2b047336111d7d3e2e6427b90d459708c191a04647de8982a2361918fbd2  ThemeSwitcher.dll
+5192797c3017e067d22542baa919fa28a69248f566804c3b0f38a2d11f4cae5b  ThemeSwitcher.exe
+5b1fe1e2e4624ec19692e551680d7816c91ca5b3bac947c95983253987f221de  ThemeSwitcher.dll
 160d6d57c622f7a5d6f4ef4ee3356627d6fed3581fa897579dde97908bbd8fa0  ThemeSwitcher.deps.json
 ccd6e2f1e22dd865dbc6916675087ed536d5562cb6a84227289b2d63aaaf2e68  ThemeSwitcher.runtimeconfig.json
 b2d6e7e991dc9ef154b29f4966f04fd8ed4ebb2c1d1242ea1d5f3e90f8ae5143  System.Management.dll
-3216b5f6741eb941ad2367cc7bd18842df4b1763adc850ed1c197bda4ba6caee  ThemeSwitcher.pdb
+d0a309c7cbacf7e7a166ae18ec498b049e0d96bed4dec8579a631cb3a2799898  ThemeSwitcher.pdb
 ```
 
 `release/` 被 `.gitignore` 排除，不在版本控制内；哈希值随源码提交锁定，
@@ -173,7 +180,7 @@ pwsh -File build.ps1 -Verify
 ### 7.1 自动验证通过（可复现）
 
 - 编译 0 error，warning 数不变；
-- 149 项自检全通过，失败会返回非零；
+- 152 项自检全通过，失败会返回非零；
 - 深浅面板离屏渲染产物有效（存在/非空/PNG 头）；
 - 发布产物齐全、哈希可核对、能启动并退出；
 - 单实例：真实启动两次，第二个立即退出（真双进程验证过）；
