@@ -90,8 +90,10 @@ dotnet publish src/RecoveredNew/ThemeSwitcher.csproj -c Release -r win-x64 `
 
 ```powershell
 # 逻辑自检：时段、模式、亮度记忆、弧线几何、配置迁移与损坏恢复、
-# 主题双值一致性、启动项、单实例、禁用控件、调度决策
-# 共 176 项断言，全部通过返回 0，适合接进 CI
+# 主题双值一致性、主题变化通知的广播参数、亮度唤醒后重试、启动项、单实例、
+# 禁用控件、调度决策、自检隔离
+# 共 207 项断言，全部通过返回 0，适合接进 CI
+# 自检自动跑在隔离沙箱里，不碰真实的配置、日志和显示器
 ThemeSwitcher.exe --self-test
 
 # 把面板离屏渲染成 PNG，用于核对版式
@@ -103,6 +105,11 @@ ThemeSwitcher.exe --runtime-check
 
 # 打印实际解析到的配置 / 日志目录（排查「找不到日志」时用）
 ThemeSwitcher.exe --path-check
+
+# 亮度诊断：逐台读显示器亮度范围，再做一次「设回当前值」的写入验证
+# （屏幕亮度不变）。排查「主题切了、亮度没跟着变」时直接跑它。
+# 退出码：0 可调且写入成功 / 1 读得到但写不进 / 2 读不到
+ThemeSwitcher.exe --brightness-check
 ```
 
 ## 项目结构
@@ -112,9 +119,10 @@ src/RecoveredNew/
   ThemeSwitcher/
     Program.cs              入口，含各命令行开关
     TrayApp.cs              托盘图标与右键菜单
-    SelfTest.cs             138 项逻辑自检
+    SelfTest.cs             207 项逻辑自检
     FormRenderer.cs         离屏渲染面板截图
     PathDiagnostics.cs      路径诊断
+    BrightnessDiagnostics.cs 亮度诊断（逐台探测 + 写入验证）
   ThemeSwitcher.Forms/
     QuickPanelForm.cs       快捷面板（唯一界面）
   ThemeSwitcher.UI/
