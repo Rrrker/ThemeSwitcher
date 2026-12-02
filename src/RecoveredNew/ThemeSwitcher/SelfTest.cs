@@ -44,6 +44,7 @@ internal static class SelfTest
         TestConfigSaveReportsFailure();
         TestBrokenConfigPreserved();
         TestThemeValueConsistency();
+        TestThemeChangeBroadcast();
         TestStartupEntry();
         TestDisabledControlsIgnoreInput();
         TestSingleInstance();
@@ -905,6 +906,75 @@ internal static class SelfTest
         finally
         {
             ThemeService.ReadValuesOverrideForTesting = null;
+        }
+    }
+
+    // ---------------- 主题变化通知 ----------------
+
+    /// <summary>
+    /// 切换主题后要向全系统的顶层窗口发通知，窗口才知道要重画。
+    ///
+    /// 这条来自用户反馈「切换主题后有的窗口主题没变」。
+    /// 旧实现：SendMessageTimeout(HWND_BROADCAST, WM_SETTINGCHANGE, …, SMTO_ABORTIFHUNG, 500ms)，
+    /// 只发这一条。问题是 500ms 对每个窗口都是硬上限 —— 窗口只要忙过半秒
+    /// （渲染、加载、GC），通知就对它作废，而它其实完全正常。
+    ///
+    /// 「别的窗口收到了没有」在自检里观察不到；能断言的是决定它成败的参数：
+    /// 标志、超时、发几条、什么顺序。广播本身被 SendBroadcastOverrideForTesting 截获，
+    /// 不会真的向全系统发消息。
+    /// </summary>
+    private static void TestThemeChangeBroadcast()
+    {
+        Section("主题变化通知的广播");
+
+        (uint flags, uint timeout) = ThemeService.BroadcastParameters;
+        IReadOnlyList<(uint Msg, string? Param)> messages = ThemeService.BroadcastMessages;
+
+        // ---- 参数：这是修复的核心 ----
+        Check("等待上限 >= 5000ms（系统判定「没响应」的阈值）", timeout >= 5000);
+        Check("带 SMTO_NOTIMEOUTIFNOTHUNG（在忙的窗口等到它处理完）",
+            (flags & Native.Win32.SMTO_NOTIMEOUTIFNOTHUNG) != 0);
+        Check("带 SMTO_ABORTIFHUNG（卡死的窗口才跳过）",
+            (flags & Native.Win32.SMTO_ABORTIFHUNG) != 0);
+
+        // ---- 发几条、什么顺序 ----
+        Check("一共发 2 条通知", messages.Count == 2);
+        Check("第 1 条是 WM_SETTINGCHANGE", messages.Count > 0 && messages[0].Msg == Native.Win32.WM_SETTINGCHANGE);
+        Check("第 1 条带 ImmersiveColorSet", messages.Count > 0 && messages[0].Param == "ImmersiveColorSet");
+        Check("第 2 条是 WM_THEMECHANGED", messages.Count > 1 && messages[1].Msg == Native.Win32.WM_THEMECHANGED);
+        Check("第 2 条不带字符串参数", messages.Count > 1 && messages[1].Param is null);
+
+        // ---- 实际发出去的参数与上面声明的一致 ----
+        var sent = new List<(uint Msg, string? Param)>();
+        ThemeService.SendBroadcastOverrideForTesting = (msg, param) =>
+        {
+            sent.Add((msg, param));
+            return true;
+        };
+        try
+        {
+            ThemeService.RunBroadcastForTesting().Wait(TimeSpan.FromSeconds(10));
+            Check("广播按顺序发出了全部 2 条", sent.Count == 2);
+            Check("第 1 条实际发出的就是 WM_SETTINGCHANGE / ImmersiveColorSet",
+                sent.Count > 0 && sent[0] == (Native.Win32.WM_SETTINGCHANGE, "ImmersiveColorSet"));
+            Check("第 2 条实际发出的就是 WM_THEMECHANGED",
+                sent.Count > 1 && sent[1].Msg == Native.Win32.WM_THEMECHANGED);
+
+            // ---- 一条失败不该带走另一条 ----
+            sent.Clear();
+            int n = 0;
+            ThemeService.SendBroadcastOverrideForTesting = (msg, param) =>
+            {
+                n++;
+                sent.Add((msg, param));
+                return n != 1;   // 第 1 条失败
+            };
+            ThemeService.RunBroadcastForTesting().Wait(TimeSpan.FromSeconds(10));
+            Check("第 1 条失败后仍然发了第 2 条", sent.Count == 2);
+        }
+        finally
+        {
+            ThemeService.SendBroadcastOverrideForTesting = null;
         }
     }
 

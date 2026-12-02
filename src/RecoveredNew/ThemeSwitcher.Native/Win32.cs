@@ -37,9 +37,24 @@ internal static class Win32
 
 	public const int WM_SETTINGCHANGE = 26;
 
+	/// <summary>
+	/// 主题变化通知。与 <see cref="WM_SETTINGCHANGE"/> 配套广播：
+	/// 前者让应用重新读取深浅色设置，后者让已经画出来的窗口边框、标题栏重画。
+	/// </summary>
+	public const int WM_THEMECHANGED = 0x031A;
+
 	public const uint SMTO_NORMAL = 0u;
 
 	public const uint SMTO_ABORTIFHUNG = 2u;
+
+	/// <summary>
+	/// 只要接收方还在正常处理消息，就不对它强制超时。
+	///
+	/// 没有这个标志时，uTimeout 对每个窗口都是硬上限：窗口只是忙了半秒
+	/// （在渲染、加载、GC），这条通知就对它作废 —— 而它其实活得好好的。
+	/// 这是「切换主题后有的窗口没变」的直接原因。
+	/// </summary>
+	public const uint SMTO_NOTIMEOUTIFNOTHUNG = 8u;
 
 	public const int WM_POWERBROADCAST = 536;
 
@@ -59,8 +74,9 @@ internal static class Win32
 
 	public const int DWMWCP_ROUNDSMALL = 3;
 
+	// lParam 可为 null：WM_THEMECHANGED 这类消息不带字符串参数。
 	[DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-	public static extern nint SendMessageTimeout(nint hWnd, uint Msg, nuint wParam, string lParam, uint fuFlags, uint uTimeout, out nuint lpdwResult);
+	public static extern nint SendMessageTimeout(nint hWnd, uint Msg, nuint wParam, string? lParam, uint fuFlags, uint uTimeout, out nuint lpdwResult);
 
 	[DllImport("user32.dll")]
 	public static extern bool EnumDisplayMonitors(nint hdc, nint lprcClip, MonitorEnumProc lpfnEnum, nint dwData);
