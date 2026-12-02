@@ -52,6 +52,7 @@ internal static class SelfTest
         TestSchedulerDecisions();
         TestLegacyAutoSwitchMigration();
         TestDataDirOverride();
+        TestBrightnessRetriesAfterWake();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -1517,6 +1518,153 @@ internal static class SelfTest
         finally
         {
             try { System.IO.Directory.Delete(sandbox, true); } catch { }
+        }
+    }
+
+    // ---------------- 亮度重试 ----------------
+
+    /// <summary>
+    /// 内存里的显示器替身：按脚本逐轮给出「应答 / 不应答」。
+    /// 不碰真实显示器，也不依赖本机有没有 DDC/CI。
+    /// </summary>
+    private sealed class FakeMonitorSet : IPhysicalMonitorSet
+    {
+        private readonly BrightnessRange?[] _ranges;
+
+        public List<(int Index, uint Value)> Written { get; } = new();
+
+        public FakeMonitorSet(BrightnessRange?[] ranges)
+        {
+            _ranges = ranges;
+        }
+
+        public IReadOnlyList<BrightnessRange?> ReadAll() => _ranges;
+
+        public bool TrySet(int index, uint value)
+        {
+            Written.Add((index, value));
+            return true;
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    /// <summary>按轮次产出显示器集合：第 i 次 Open() 取脚本里的第 i 项（超出后沿用最后一项）。</summary>
+    private sealed class ScriptedMonitorAccess : IPhysicalMonitorAccess
+    {
+        private readonly Func<IPhysicalMonitorSet?>[] _script;
+
+        public int Opens { get; private set; }
+
+        public ScriptedMonitorAccess(params Func<IPhysicalMonitorSet?>[] script)
+        {
+            _script = script;
+        }
+
+        public IPhysicalMonitorSet? Open()
+        {
+            int i = Math.Min(Opens, _script.Length - 1);
+            Opens++;
+            return _script[i]();
+        }
+    }
+
+    /// <summary>
+    /// 显示器刚从睡眠醒来时 DDC/CI 会短暂不应答。
+    ///
+    /// 这条来自真实日志：2026-11-20 起，每一次自动切换主题后的亮度联动都失败，
+    /// 表现是「WMI 设置亮度异常: 不支持」，而且一次 DDC 重试都没有。
+    /// 旧实现只试一轮 DDC，读不到就掉进 WMI 回退；外接屏不支持 WMI，于是必败。
+    ///
+    /// 替身脚本的 WMI 分支无法注入，所以这里只断言「DDC 成功」这条路；
+    /// 「两条路都失败」由后面的用例覆盖（它不依赖 WMI 的结果）。
+    /// </summary>
+    private static void TestBrightnessRetriesAfterWake()
+    {
+        Section("亮度：唤醒后重试");
+
+        BrightnessRange awake = new(0, 65, 100);
+        IPhysicalMonitorAccess? savedAccess = BrightnessService.AccessOverrideForTesting;
+        Action? savedWait = BrightnessService.RetryDelayOverrideForTesting;
+
+        try
+        {
+            int waits = 0;
+            BrightnessService.RetryDelayOverrideForTesting = () => waits++;
+
+            // ---- 第 1 轮不应答（读到 0-0-0），第 2 轮恢复 ----
+            var flaky = new ScriptedMonitorAccess(
+                () => new FakeMonitorSet(new BrightnessRange?[] { new(0, 0, 0) }),
+                () => new FakeMonitorSet(new BrightnessRange?[] { awake }));
+            BrightnessService.AccessOverrideForTesting = flaky;
+
+            waits = 0;
+            bool ok = BrightnessService.SetBrightness(40);
+            Check("第 1 轮不应答、第 2 轮恢复 -> 最终成功", ok);
+            Check("为此确实等了一轮重试", waits == 1);
+            Check("只重试到成功为止（共枚举 2 次）", flaky.Opens == 2);
+
+            // ---- 显示器一直不应答：重试满上限后放弃 ----
+            var gone = new ScriptedMonitorAccess(
+                () => new FakeMonitorSet(new BrightnessRange?[] { new(0, 0, 0) }));
+            BrightnessService.AccessOverrideForTesting = gone;
+
+            waits = 0;
+            bool failed = BrightnessService.SetBrightness(40);
+            Check("始终不应答 -> 报告失败", !failed);
+            Check("试满 3 轮才放弃", gone.Opens == 3);
+            Check("重试之间共等待 2 次", waits == 2);
+
+            // ---- 第 1 轮根本枚举不到显示器（刚重连），之后才有 ----
+            var reconnecting = new ScriptedMonitorAccess(
+                () => null,
+                () => new FakeMonitorSet(new BrightnessRange?[] { awake }));
+            BrightnessService.AccessOverrideForTesting = reconnecting;
+
+            bool okAfterReconnect = BrightnessService.SetBrightness(40);
+            Check("先枚举不到、后重新连上 -> 最终成功", okAfterReconnect);
+
+            // ---- 显示器正常时：一次就成，不多等 ----
+            var healthy = new ScriptedMonitorAccess(
+                () => new FakeMonitorSet(new BrightnessRange?[] { awake }));
+            BrightnessService.AccessOverrideForTesting = healthy;
+
+            waits = 0;
+            bool firstTry = BrightnessService.SetBrightness(40);
+            Check("显示器正常 -> 第一次就成功", firstTry);
+            Check("正常时没有多余的等待", waits == 0);
+            Check("正常时只枚举 1 次", healthy.Opens == 1);
+
+            // ---- 换算：百分比要落到显示器自己的刻度上 ----
+            //
+            // 显示器范围 10–60：50% 应写成 10 + (60-10)*0.5 = 35，而不是 50。
+            // 这个集合实例要留住才能读它写了什么 —— 不能再 Open() 一次，
+            // 那是另一个实例，读不到前面的写入。
+            var scaledSet = new FakeMonitorSet(new BrightnessRange?[] { new(10, 50, 60) });
+            BrightnessService.AccessOverrideForTesting = new ScriptedMonitorAccess(() => scaledSet);
+            BrightnessService.SetBrightness(50);
+            Check("换算按显示器范围（10–60 的 50% 写成 35）",
+                scaledSet.Written.Count == 1 && scaledSet.Written[0].Value == 35);
+
+            // 多显示器：只有支持调亮度的那台被写，且序号不串位。
+            var multi = new FakeMonitorSet(new BrightnessRange?[]
+            {
+                new(0, 50, 100),   // 0 号：支持
+                null,              // 1 号：读不到，占位
+                new(0, 0, 0)       // 2 号：Min == Max，不支持
+            });
+            BrightnessService.AccessOverrideForTesting = new ScriptedMonitorAccess(() => multi);
+            BrightnessService.SetBrightness(100);
+            Check("多显示器：只写了支持调光的那台",
+                multi.Written.Count == 1 && multi.Written[0].Index == 0);
+            Check("多显示器：写的是那台的满刻度 100", multi.Written[0].Value == 100);
+        }
+        finally
+        {
+            BrightnessService.AccessOverrideForTesting = savedAccess;
+            BrightnessService.RetryDelayOverrideForTesting = savedWait;
         }
     }
 
