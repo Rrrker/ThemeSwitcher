@@ -54,6 +54,7 @@ internal static class SelfTest
         TestLegacyAutoSwitchMigration();
         TestDataDirOverride();
         TestBrightnessRetriesAfterWake();
+        TestSelfTestIsSandboxed();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");
@@ -1591,6 +1592,52 @@ internal static class SelfTest
         }
     }
 
+    /// <summary>
+    /// 自检自己必须跑在隔离的数据目录里，不能碰用户真实的 %APPDATA%。
+    ///
+    /// 这条来自两次真实事故：先是 smoke test 往用户真实的 app.log 里写启动记录，
+    /// 修过一次；后来又因为隔离靠「调用方记得设环境变量」，而 build.ps1 -Verify
+    /// 和手敲 --self-test 都没设，于是自检的每一条记录又都进了真实日志。
+    /// 现在改成 Program.Main 在写启动横幅之前自动进沙箱 —— 这条断言守的就是它。
+    ///
+    /// 刻意只看「真实 AppData 下那个目录有没有被用到」，不断言沙箱的具体位置：
+    /// 调用方显式设了别的目录（便携模式 / CI）也是合法的。
+    /// </summary>
+    private static void TestSelfTestIsSandboxed()
+    {
+        Section("自检隔离");
+
+        string configured = Environment.GetEnvironmentVariable(Utils.AppPaths.DataDirEnvironmentVariable) ?? "";
+        Check("自检启动时已设置隔离目录", configured.Length > 0);
+        Check("隔离目录是绝对路径", System.IO.Path.IsPathRooted(configured));
+
+        // 真实的漫游数据目录：用同一个 API 解析，不自己拼路径。
+        string? realAppData = null;
+        try
+        {
+            realAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        }
+        catch
+        {
+        }
+        if (string.IsNullOrEmpty(realAppData))
+        {
+            Console.WriteLine("  （本机解析不到漫游目录，跳过与真实目录的比对）");
+        }
+        else
+        {
+            string full = System.IO.Path.GetFullPath(configured);
+            string real = System.IO.Path.GetFullPath(realAppData.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar);
+            Check("隔离目录不在真实的 AppData 下", !full.StartsWith(real, StringComparison.OrdinalIgnoreCase));
+        }
+
+        Check("当前数据目录就是隔离目录（缓存与配置一致）",
+            string.Equals(
+                System.IO.Path.GetFullPath(Utils.AppPaths.Root),
+                System.IO.Path.GetFullPath(configured),
+                StringComparison.OrdinalIgnoreCase));
+    }
+
     // ---------------- 亮度重试 ----------------
 
     /// <summary>
@@ -1658,11 +1705,22 @@ internal static class SelfTest
         BrightnessRange awake = new(0, 65, 100);
         IPhysicalMonitorAccess? savedAccess = BrightnessService.AccessOverrideForTesting;
         Action? savedWait = BrightnessService.RetryDelayOverrideForTesting;
+        Func<int, bool>? savedWmi = BrightnessService.WmiSetOverrideForTesting;
 
         try
         {
             int waits = 0;
             BrightnessService.RetryDelayOverrideForTesting = () => waits++;
+
+            // WMI 回退也必须走替身：DDC 注入之后，「始终不应答」的用例会掉进 WMI 回退，
+            // 那里如果是真代码，自检就会去动真实的系统接口（这个坑踩过一次）。
+            // 这台机器的显示器不支持 WMI，所以替身也返回 false，与真实情况一致。
+            int wmiCalls = 0;
+            BrightnessService.WmiSetOverrideForTesting = _ =>
+            {
+                wmiCalls++;
+                return false;
+            };
 
             // ---- 第 1 轮不应答（读到 0-0-0），第 2 轮恢复 ----
             var flaky = new ScriptedMonitorAccess(
@@ -1682,10 +1740,12 @@ internal static class SelfTest
             BrightnessService.AccessOverrideForTesting = gone;
 
             waits = 0;
+            wmiCalls = 0;
             bool failed = BrightnessService.SetBrightness(40);
             Check("始终不应答 -> 报告失败", !failed);
             Check("试满 3 轮才放弃", gone.Opens == 3);
             Check("重试之间共等待 2 次", waits == 2);
+            Check("DDC 三轮都没成之后才走 WMI 回退", wmiCalls == 1);
 
             // ---- 第 1 轮根本枚举不到显示器（刚重连），之后才有 ----
             var reconnecting = new ScriptedMonitorAccess(
@@ -1702,10 +1762,12 @@ internal static class SelfTest
             BrightnessService.AccessOverrideForTesting = healthy;
 
             waits = 0;
+            wmiCalls = 0;
             bool firstTry = BrightnessService.SetBrightness(40);
             Check("显示器正常 -> 第一次就成功", firstTry);
             Check("正常时没有多余的等待", waits == 0);
             Check("正常时只枚举 1 次", healthy.Opens == 1);
+            Check("DDC 成功时根本不去碰 WMI", wmiCalls == 0);
 
             // ---- 换算：百分比要落到显示器自己的刻度上 ----
             //
@@ -1735,6 +1797,7 @@ internal static class SelfTest
         {
             BrightnessService.AccessOverrideForTesting = savedAccess;
             BrightnessService.RetryDelayOverrideForTesting = savedWait;
+            BrightnessService.WmiSetOverrideForTesting = savedWmi;
         }
     }
 

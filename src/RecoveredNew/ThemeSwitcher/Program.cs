@@ -25,7 +25,8 @@ internal static class Program
     {
         string[] diagnostics =
         {
-            "--self-test", "--render-panel", "--path-check", "--runtime-check", "--tray-check"
+            "--self-test", "--render-panel", "--path-check", "--runtime-check", "--tray-check",
+            "--brightness-check"
         };
         foreach (string a in args)
         {
@@ -44,6 +45,21 @@ internal static class Program
     [SupportedOSPlatform("windows")]
     private static void Main(string[] args)
     {
+        // 自检必须彻底隔离，而且要赶在写启动横幅之前。
+        //
+        // 横幅是 Main 里做的第一件事，日志文件在那一步就被打开并固定在
+        // 真实的 %APPDATA%\ThemeSwitcher\app.log 上了，之后再改数据目录也不管用
+        // （Logger 用的是 _activePath，不是每次重新解析）。
+        //
+        // 以前这里靠调用方记得先设 THEMESWITCHER_DATA_DIR。但 build.ps1 -Verify
+        // 没设、直接手敲 --self-test 也没设 —— 于是自检的每一条记录都写进了
+        // 用户真实的 app.log，把真正要排查的「上次睡眠唤醒」日志淹没。
+        // 同一个坑踩过两次（上次是 smoke test），所以这次改成自检自己负责隔离。
+        if (args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
+        {
+            EnterSelfTestSandbox();
+        }
+
         // 先写启动横幅：即使后面任何一步崩溃，也能在日志里看到“程序确实起来过”。
         // 日志写不进去时会自动降级到 %TEMP%，不会静默丢失。
         Logger.WriteStartupBanner(args);
@@ -60,6 +76,29 @@ internal static class Program
             Logger.Error($"启动失败: {ex}");
             throw;
         }
+    }
+
+    /// <summary>
+    /// 把自检的数据目录指到进程私有的临时目录。
+    ///
+    /// 用环境变量而不是 OverrideRootForTesting：AppPaths 原生就认这个变量，
+    /// 且优先级最高，配置、日志、横幅全都自动跟着走，不用逐个调用点去改。
+    /// 调用方已经显式设了（便携模式 / CI）就不覆盖 —— 那是明说的意图。
+    ///
+    /// 目录名带进程号：并行跑两个自检时互不干扰。
+    /// 不主动清理：自检失败时留着目录才看得到现场。
+    /// </summary>
+    private static void EnterSelfTestSandbox()
+    {
+        string? existing = Environment.GetEnvironmentVariable(Utils.AppPaths.DataDirEnvironmentVariable);
+        if (!string.IsNullOrWhiteSpace(existing))
+        {
+            return;
+        }
+        string sandbox = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            "ThemeSwitcher-selftest-" + Environment.ProcessId);
+        Environment.SetEnvironmentVariable(Utils.AppPaths.DataDirEnvironmentVariable, sandbox);
     }
 
     private static void Run(string[] args)
@@ -85,6 +124,14 @@ internal static class Program
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             TrayProbe.Dump();
+            return;
+        }
+
+        // 亮度诊断：逐台读显示器亮度范围，并做一次「设回当前值」的写入验证。
+        // 用于排查「主题切了、亮度没跟着变」。
+        if (args.Contains("--brightness-check", StringComparer.OrdinalIgnoreCase))
+        {
+            Environment.ExitCode = BrightnessDiagnostics.Run();
             return;
         }
 

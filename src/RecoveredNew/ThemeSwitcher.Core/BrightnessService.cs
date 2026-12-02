@@ -66,6 +66,16 @@ public static class BrightnessService
     internal static Action? RetryDelayOverrideForTesting { get; set; }
 
     /// <summary>
+    /// 仅测试用：替换 WMI 回退的「设置亮度」，让自检不必真的查 WMI。
+    ///
+    /// 必须有这个口子：DDC 那条路替身接住之后，「显示器始终不应答」的用例
+    /// 会掉进 WMI 回退 —— 如果 WMI 还是真代码，自检就去动了真实的系统接口。
+    /// （这个坑踩过一次：DDC 注入了、WMI 没注入，自检真的改了用户屏幕亮度。）
+    /// 传 null 恢复真实 WMI。生产代码从不调用。
+    /// </summary>
+    internal static Func<int, bool>? WmiSetOverrideForTesting { get; set; }
+
+    /// <summary>
     /// DDC/CI 两次尝试之间的间隔。
     ///
     /// 实测失败集中在显示器刚从睡眠醒来的瞬间，DDC 通道要几百毫秒才恢复。
@@ -109,6 +119,77 @@ public static class BrightnessService
         lock (CapLock)
         {
             _cachedCap = null;
+        }
+    }
+
+    /// <summary>
+    /// 只读探测：逐台读出显示器的亮度范围，不写任何东西。
+    ///
+    /// 给 --brightness-check 诊断入口用。以前失败时日志里只有「WMI 不支持」，
+    /// 真正的断点（哪台显示器、读到什么、DDC 通不通）一个字都没有，
+    /// 排障只能靠猜。这个方法就是为了把那一步的实情摆出来。
+    ///
+    /// 读不到任何一台时 <see cref="Error"/> 会说明是枚举不到还是不应答。
+    /// </summary>
+    public sealed record ProbeResult(
+        IReadOnlyList<BrightnessRange> Monitors,
+        bool EnumeratedAny,
+        string? Error)
+    {
+        /// <summary>第一台支持调亮度的显示器当前亮度（百分比），没有则 null。</summary>
+        public int? CurrentPercent
+        {
+            get
+            {
+                foreach (BrightnessRange r in Monitors)
+                {
+                    if (r.Adjustable)
+                    {
+                        return (int)Math.Round((r.Current - r.Min) * 100.0 / (r.Max - r.Min));
+                    }
+                }
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 只读探测，绕过一切缓存，直接问硬件。
+    /// 任何异常都被收进 <see cref="ProbeResult.Error"/>，不向外抛。
+    /// </summary>
+    public static ProbeResult Probe()
+    {
+        try
+        {
+            IPhysicalMonitorSet? set = Access.Open();
+            if (set == null)
+            {
+                return new ProbeResult(Array.Empty<BrightnessRange>(), false, "枚举不到任何物理显示器");
+            }
+            using (set)
+            {
+                List<BrightnessRange> found = new List<BrightnessRange>();
+                int unreadable = 0;
+                foreach (BrightnessRange? r in set.ReadAll())
+                {
+                    if (r is BrightnessRange range)
+                    {
+                        found.Add(range);
+                    }
+                    else
+                    {
+                        unreadable++;
+                    }
+                }
+                string? error = unreadable > 0
+                    ? $"{unreadable} 台显示器读不到亮度（DDC/CI 不应答）"
+                    : (found.Count == 0 ? "枚举不到任何物理显示器" : null);
+                return new ProbeResult(found, true, error);
+            }
+        }
+        catch (Exception ex)
+        {
+            return new ProbeResult(Array.Empty<BrightnessRange>(), false, "探测异常: " + ex.Message);
         }
     }
 
@@ -263,6 +344,11 @@ public static class BrightnessService
 
     private static bool TrySetViaWmi(int percent)
     {
+        Func<int, bool>? wmiOverride = WmiSetOverrideForTesting;
+        if (wmiOverride != null)
+        {
+            return wmiOverride(percent);
+        }
         try
         {
             using ManagementObjectSearcher searcher = new ManagementObjectSearcher("root\\WMI", "SELECT * FROM WmiMonitorBrightnessMethods");
