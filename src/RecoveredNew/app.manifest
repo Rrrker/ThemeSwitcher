@@ -9,5 +9,12 @@
       </requestedPrivileges>
     </security>
   </trustInfo>
-  <!-- DPI 感知通过 csproj 的 ApplicationHighDpiMode 属性配置（见 WFAC010） -->
+  <!--
+    DPI 感知由 SDK 默认值决定：ApplicationHighDpiMode 未显式配置时为 SystemAware。
+    这是**刻意保留**的：面板的自绘几何用 UiScale 手动缩放，而文字大量走
+    TextRenderer（GDI，HFONT 按建字时的 DPI 定死，不会随每屏 DPI 变）。
+    若改成 PerMonitorV2 而不重建字体，换屏后会出现"间距跟着放大、文字不跟"的错位，
+    比现在的"整窗位图拉伸（略糊但比例一致）"更糟。真要支持混合 DPI，
+    需要把 ThemeTokens 的字体改成按 DPI 建/重建 —— 那是独立的一轮改动。
+  -->
 </assembly>

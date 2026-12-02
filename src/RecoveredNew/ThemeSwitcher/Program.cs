@@ -14,6 +14,32 @@ internal static class Program
     // 互斥体名称见 SingleInstanceGuard.DefaultName（固定值，与新旧版本一致）。
     // 不要在这里再放一份副本：两处名称一旦漂移，单实例就失效了。
 
+    /// <summary>
+    /// 进程级持有单实例句柄。托盘模式下 Run() 直到退出才返回，所以不放 using 里 ——
+    /// 这里显式存字段，语义是"活到进程结束"，而不是"活到某个方法返回"。
+    /// </summary>
+    private static SingleInstanceGuard? _guard;
+
+    /// <summary>不参与单实例门禁的诊断入口（它们不改配置、不建托盘）。</summary>
+    private static bool IsDiagnosticRun(string[] args)
+    {
+        string[] diagnostics =
+        {
+            "--self-test", "--render-panel", "--path-check", "--runtime-check", "--tray-check"
+        };
+        foreach (string a in args)
+        {
+            foreach (string d in diagnostics)
+            {
+                if (string.Equals(a, d, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     [STAThread]
     [SupportedOSPlatform("windows")]
     private static void Main(string[] args)
@@ -77,11 +103,19 @@ internal static class Program
 
         // 单实例门禁：拿不到独占权就立刻退出，
         // 不注册启动项、不创建第二个托盘图标、也不改动配置。
-        using SingleInstanceGuard guard = SingleInstanceGuard.Acquire();
-        if (!guard.IsFirstInstance)
+        //
+        // 但**诊断入口必须豁免**：--self-test / --render-panel 是给开发与 CI 用的。
+        // 以前它们排在门禁之后，而用户几乎总是开着托盘 —— 于是命令直接 return、
+        // 退出码 0、一条断言都不跑，build.ps1 -Verify 的"逻辑自检"成了纯装饰。
+        // （这是实测出来的：开着程序跑 --self-test，无输出、EXITCODE=0。）
+        if (!IsDiagnosticRun(args))
         {
-            // 已有实例正在运行，直接退出。
-            return;
+            _guard = SingleInstanceGuard.Acquire();
+            if (!_guard.IsFirstInstance)
+            {
+                // 已有实例正在运行，直接退出。
+                return;
+            }
         }
 
         Logger.Info("启动 ThemeSwitcher，参数: " + string.Join(" ", args));
@@ -220,7 +254,14 @@ internal static class Program
             string a = args[i];
             if (a.Equals(name, StringComparison.OrdinalIgnoreCase))
             {
-                return i + 1 < args.Length ? args[i + 1] : "panel.png";
+                // 下一个词如果又是个开关，说明用户把参数顺序写反了
+                // （如 `--render-panel --dark out.png`）：不能把它当路径，
+                // 否则会生成一个名叫 "--dark" 的文件，而 out.png 永远不会出现。
+                if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    return args[i + 1];
+                }
+                return "panel.png";
             }
             if (a.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase))
             {

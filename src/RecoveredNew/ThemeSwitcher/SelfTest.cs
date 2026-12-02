@@ -32,10 +32,14 @@ internal static class SelfTest
         TestModes();
         TestBrightnessMemory();
         TestArcGeometry();
+        TestArcDragChangesOneEnd();
+        TestAnimatorReleasesControls();
         TestSnapAndFormat();
         TestConfigMigration();
         TestPathsAreAbsolute();
         TestPanelAffordances();
+        TestPanelReopens();
+        TestPanelFollowsSystemTheme();
         TestFixedModeConsistency();
         TestConfigSaveReportsFailure();
         TestBrokenConfigPreserved();
@@ -289,11 +293,17 @@ internal static class SelfTest
         using var form2 = new QuickPanelForm(c, forceDark: false);
         Check("底栏显示浅色时段起止", ContainsText(form2, "08:00") && ContainsText(form2, "18:00"));
 
-        // 标题栏不再写英文程序名：与全中文界面不一致，且独占一行高度。
-        // 这里无法直接断言 OnPaint 里画了什么，改为断言面板高度没有
-        // 为标题白留一整行（回收了约 32px），并确认界面上不再出现该英文串。
-        Check("界面不再出现英文标题", !ContainsText(form2, "Theme Switcher"));
-        Check("标题行高度已回收（面板高度 <= 560）", form2.Height <= 560);
+        // 标题栏显示与状态图标同一行的工具名（用户明确要求"图标旁显示工具名"）。
+        // 注意：它**没有**额外占一行 —— 下面那条高度断言就是防止它偷偷撑高面板。
+        var titleLbl = FindControl<Label>(form2, "ThemeSwitcher");
+        int closeLeft = UiScale.S(ThemeTokens.PanelWidth) - UiScale.S(ThemeTokens.PadX) - UiScale.S(32);
+        Check("标题栏显示工具名（ThemeSwitcher）", titleLbl != null);
+        Check("标题有实际尺寸且不压关闭按钮",
+            titleLbl != null && titleLbl.Width > 0 && titleLbl.Height > 0 && titleLbl.Right < closeLeft);
+        // 高度门禁按设计像素算，再换算到当前 DPI —— 面板现在是 DPI 缩放的，
+        // 直接比 560 会在 125%/150% 的机器上误报失败。
+        Check("标题行高度已回收（面板高度 <= 560 设计像素）",
+            form2.Height <= UiScale.S(560));
 
         // ---- 重复布局不得叠加事件订阅 ----
         //
@@ -364,9 +374,15 @@ internal static class SelfTest
 
         var badge = FindControl<Label>(form, "浅色");
         Check("固定浅色：徽章显示浅色（不随时段变成深色）", badge != null);
-        Check("固定浅色：副标题与徽章一致",
-            badge != null && ContainsText(form, "已锁定为浅色"));
-        Check("固定浅色：徽章不会同时出现深色", !ContainsText(form, "已锁定为深色"));
+
+        // 改版后副标题不再写「已锁定为浅色，不随时间变化」——
+        // 徽章、分段控件已经说了两遍，第三遍是噪音。改为断言"不再出现这句"，
+        // 并用**弧线降级**来承担"时段不生效"这件事（见下一条）。
+        Check("固定浅色：不再重复'已锁定'文案", !ContainsText(form, "已锁定"));
+
+        var arcLocked = form.Controls.OfType<ArcControl>().FirstOrDefault();
+        Check("固定浅色：弧线降级为不可交互",
+            arcLocked != null && !arcLocked.Enabled);
 
         form.Hide();
 
@@ -383,8 +399,9 @@ internal static class SelfTest
 
         var darkBadge = FindControl<Label>(form2, "深色");
         Check("固定深色：徽章显示深色（不随时段变成浅色）", darkBadge != null);
-        Check("固定深色：副标题与徽章一致",
-            darkBadge != null && ContainsText(form2, "已锁定为深色"));
+        Check("固定深色：不再重复'已锁定'文案", !ContainsText(form2, "已锁定"));
+        Check("固定深色：底栏不再显示不会生效的时段",
+            !ContainsVisibleText(form2, "浅色 00:00"));
 
         form2.Hide();
 
@@ -398,6 +415,233 @@ internal static class SelfTest
         Application.DoEvents();
         Check("自动模式显示下次切换标题", ContainsVisibleText(form3, "下次切换"));
         form3.Hide();
+    }
+
+    /// <summary>
+    /// 系统深浅色一变，面板自己的配色必须跟着换。
+    ///
+    /// 这条来自用户实测：在面板里选「深色」，系统确实变深了，面板却还是浅色那一套 ——
+    /// 因为配色只在构造窗体时读了一次系统主题，之后再没更新过。
+    /// 这里用注入的"系统是否深色" + 手工投递 WM_SETTINGCHANGE 来验证，不改真实注册表。
+    /// </summary>
+    private static void TestPanelFollowsSystemTheme()
+    {
+        Section("面板跟随系统深浅色");
+
+        try
+        {
+            QuickPanelForm.SystemIsDarkForTesting = () => false;
+            using var form = new QuickPanelForm(new Config { Mode = ThemeMode.Auto });
+            form.Show();
+            Application.DoEvents();
+            Check("系统浅色时面板是浅色", form.BackColor == ThemeTokens.Light.Surface);
+
+            // 模拟用户切到深色：系统主题变了，面板收到 WM_SETTINGCHANGE。
+            QuickPanelForm.SystemIsDarkForTesting = () => true;
+            form.ApplySystemThemeChangeForTesting();
+            Application.DoEvents();
+
+            // 只断言 BackColor 不够：面板外观是 OnPaint 用 token 画的，
+            // BackColor 改了而控件 token 没换照样全绿。这里查一个文字控件的实际取色。
+            Check("系统切深色后面板跟着换色", form.BackColor == ThemeTokens.Dark.Surface);
+            var dateLbl = FindControlByName<Label>(form, "月");
+            Check("文字颜色也跟着换成深色那套",
+                dateLbl != null && dateLbl.ForeColor == ThemeTokens.Dark.TextMuted);
+
+            // 再切回浅色
+            QuickPanelForm.SystemIsDarkForTesting = () => false;
+            form.ApplySystemThemeChangeForTesting();
+            Application.DoEvents();
+            Check("系统切回浅色后面板也换回来", form.BackColor == ThemeTokens.Light.Surface);
+            Check("文字颜色也换回浅色那套",
+                dateLbl != null && dateLbl.ForeColor == ThemeTokens.Light.TextMuted);
+
+            form.Hide();
+            // 离屏渲染用 --dark/--light 钉死配色：此时收到系统消息也不能改。
+            QuickPanelForm.SystemIsDarkForTesting = () => true;
+            using var forced = new QuickPanelForm(
+                new Config { Mode = ThemeMode.Auto }, forceDark: false);
+            forced.Show();
+            Application.DoEvents();
+            forced.ApplySystemThemeChangeForTesting();
+            Application.DoEvents();
+            Check("离屏渲染（强制主题）不被系统主题改写",
+                forced.BackColor == ThemeTokens.Light.Surface);
+            forced.Hide();
+        }
+        finally
+        {
+            QuickPanelForm.SystemIsDarkForTesting = null;
+        }
+    }
+
+    /// <summary>
+    /// 面板必须能反复打开：收起后再点托盘图标，仍然看得见、时钟仍然在走。
+    ///
+    /// 这条来自一个真实缺陷：淡入起点（Opacity = 0）和时钟启停挂在 Form.Shown 上，
+    /// 而 Shown 只在窗体**首次显示**触发一次 —— 于是第一次打开正常，
+    /// 用完之后再点图标，面板其实显示了但整块完全透明，看起来就是"点图标没反应"。
+    /// </summary>
+    private static void TestPanelReopens()
+    {
+        Section("面板可反复打开");
+
+        using var form = new QuickPanelForm(new Config { Mode = ThemeMode.Auto }, forceDark: false);
+        form.Show();
+        Application.DoEvents();
+        Check("首次打开不透明", form.Opacity > 0.99f);
+
+        form.Hide();
+        Application.DoEvents();
+        Check("收起后可见性为 false", !form.Visible);
+
+        // 走真实入口（内部会要求淡入），再 Show —— 与托盘左键点击完全同一条路径。
+        form.ShowNearAnchor(new Point(400, 400));
+        form.Show();
+        Application.DoEvents();
+
+        for (int i = 0; i < 25; i++)
+        {
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(10);
+        }
+
+        Check("收起后再打开仍然不透明（不是透明幽灵窗口）", form.Opacity > 0.99f);
+
+        var timer = typeof(QuickPanelForm)
+            .GetField("_clockTimer", BindingFlags.Instance | BindingFlags.NonPublic)?
+            .GetValue(form) as Timer;
+        Check("重新打开后时钟继续走", timer is { Enabled: true });
+
+        form.Hide();
+    }
+
+    /// <summary>
+    /// 拖左端只能改开始时刻，拖右端只能改结束时刻。
+    ///
+    /// 这条来自一个真实缺陷：拖动时两个端头都取同一个"跟手值"，
+    /// 于是拖左端会把右端一起拽到鼠标位置 —— 暖色光带塌成 0 长度、整条弧变灰、
+    /// 另一个手柄跳到鼠标底下，等于两端都拖不动。
+    /// 断言落在"另一端不变"上，因为那正是缺陷的直接表现。
+    /// </summary>
+    private static void TestArcDragChangesOneEnd()
+    {
+        Section("弧线拖动只改一端");
+
+        // 固定 DPI 基线：这条用例的坐标是按设计像素算的，
+        // 不能让"在它前面插入一条建窗体的用例"改变 UiScale 而飘掉。
+        UiScale.SetDpi(UiScale.DesignDpi);
+
+        using var host = new Form { Width = 460, Height = 180 };
+        var arc = new ArcControl(ThemeTokens.Light);
+        host.Controls.Add(arc);
+        arc.Bounds = new Rectangle(0, 0, UiScale.S(344), UiScale.S(92));
+        arc.SetRange(480, 1080);
+        host.Show();
+        Application.DoEvents();
+
+        // 与 ArcControl 内部同一套公式（ArcBounds 是私有，这里复算一次）。
+        Point HandlePoint(int minute)
+        {
+            int top = UiScale.S(6);
+            var bounds = new RectangleF(0, top, arc.Width, Math.Max(1, arc.Height - top * 2));
+            PointF p = ArcGeometry.ToClient(ArcGeometry.PointAt(minute / 1440f), bounds);
+            return new Point((int)Math.Round(p.X), (int)Math.Round(p.Y));
+        }
+
+        MethodInfo? down = typeof(Control).GetMethod(
+            "OnMouseDown", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo? move = typeof(Control).GetMethod(
+            "OnMouseMove", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo? up = typeof(Control).GetMethod(
+            "OnMouseUp", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        // ---- 拖左端：结束时刻必须不动 ----
+        int endBefore = arc.EndMinute;
+        Point left = HandlePoint(arc.StartMinute);
+        down?.Invoke(arc, new object[] { new MouseEventArgs(MouseButtons.Left, 1, left.X, left.Y, 0) });
+        move?.Invoke(arc, new object[] { new MouseEventArgs(MouseButtons.Left, 0, left.X + 40, left.Y, 0) });
+        Application.DoEvents();
+
+        // 拖动**过程中**就要成立：模型不变不代表画面正确。
+        // 旧缺陷的表现正是"模型对、画面错"（另一端被画到鼠标底下）。
+        (float drawnStart, float drawnEnd) = arc.DrawnRangeForTesting;
+        Check("拖左端：画出来的结束时刻没被拖走",
+            Math.Abs(drawnEnd - endBefore) < 1f);
+        Check("拖左端：画出来的开始时刻跟着鼠标", drawnStart > 480f);
+
+        up?.Invoke(arc, new object[] { new MouseEventArgs(MouseButtons.Left, 0, left.X + 40, left.Y, 0) });
+        Application.DoEvents();
+        Check("拖左端后结束时刻不变", arc.EndMinute == endBefore);
+        Check("拖左端后开始时刻变大", arc.StartMinute > 480);
+
+        // ---- 拖右端：开始时刻必须不动 ----
+        arc.SetRange(480, 1080);
+        int startBefore = arc.StartMinute;
+        Point right = HandlePoint(arc.EndMinute);
+        down?.Invoke(arc, new object[] { new MouseEventArgs(MouseButtons.Left, 1, right.X, right.Y, 0) });
+        move?.Invoke(arc, new object[] { new MouseEventArgs(MouseButtons.Left, 0, right.X - 40, right.Y, 0) });
+        Application.DoEvents();
+
+        (float drawnStart2, float drawnEnd2) = arc.DrawnRangeForTesting;
+        Check("拖右端：画出来的开始时刻没被拖走", Math.Abs(drawnStart2 - startBefore) < 1f);
+        Check("拖右端：画出来的结束时刻跟着鼠标", drawnEnd2 < 1080f);
+
+        up?.Invoke(arc, new object[] { new MouseEventArgs(MouseButtons.Left, 0, right.X - 40, right.Y, 0) });
+        Application.DoEvents();
+        Check("拖右端后开始时刻不变", arc.StartMinute == startBefore);
+        Check("拖右端后结束时刻变小", arc.EndMinute < 1080);
+
+        // ---- 时段加载不能被"对方的旧值"夹掉 ----
+        // 22:00–24:00 是合法配置：分开赋 Start / End 时会被默认的 1080 压成 17:00。
+        arc.SetRange(1320, 1440);
+        Check("晚间时段原样保留（22:00–24:00）",
+            arc.StartMinute == 1320 && arc.EndMinute == 1440);
+
+        host.Close();
+    }
+
+    /// <summary>
+    /// 动画器不能攥住已销毁的控件，也不能让 16ms 计时器一直空转。
+    ///
+    /// 这条来自实测缺陷：控件 Dispose 后轨道只被"标记完成"却没有从静态字典里删除 ——
+    /// 字典键是 (Control, string) 强引用，于是整张控件图泄漏；
+    /// 而且 Running 仍为 true，AnyRunning() 恒真，计时器再也不停（60Hz 空转）。
+    /// </summary>
+    private static void TestAnimatorReleasesControls()
+    {
+        Section("动画器释放已销毁的控件");
+
+        // 关闭了"动画效果"的机器会走 early-exit、根本不建轨道 —— 那是正确行为，
+        // 但会让"确实起了动画"这条断言误报。这里强制允许动效。
+        Anim.MotionOverrideForTesting = true;
+        try
+        {
+        using (var host = new Form { Width = 120, Height = 80 })
+        {
+            var toggle = new ToggleSwitch(ThemeTokens.Light);
+            host.Controls.Add(toggle);
+            host.Show();
+            Application.DoEvents();
+            toggle.Checked = true;               // 起一条 120ms 的补间
+            Application.DoEvents();
+            Check("开关切换后确实起了动画", Anim.TrackCountForTesting > 0);
+        }
+
+        // 等计时器跑过动画时长：这期间应当完成清理。
+        for (int i = 0; i < 30; i++)
+        {
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(10);
+        }
+
+        Check("控件销毁后动画轨道被清空", Anim.TrackCountForTesting == 0);
+        Check("没有动画时计时器已停", !Anim.IsTickingForTesting);
+        }
+        finally
+        {
+            Anim.MotionOverrideForTesting = null;
+        }
     }
 
     private static T? FindControl<T>(Control root, string text) where T : Control
@@ -538,8 +782,9 @@ internal static class SelfTest
 
             // 失败提示必须真的放得进底栏，否则会被裁成半截。
             var hint = FindControlByName<Label>(form, "未能保存");
-            int innerW = ThemeTokens.PanelWidth - 20 * 2;
-            int available = innerW - 56;
+            // 宽度按设计常量算（而不是写死 20），改内边距后这条断言不会假通过。
+            int innerW = UiScale.S(ThemeTokens.PanelWidth) - UiScale.S(ThemeTokens.PadX) * 2;
+            int available = innerW - UiScale.S(56);
             if (hint != null)
             {
                 Size needed = TextRenderer.MeasureText(hint.Text, hint.Font);
@@ -1298,5 +1543,9 @@ internal static class SelfTest
             _fail++;
             Console.WriteLine("  [FAIL] " + label);
         }
+
+        // 立刻落地：自检常被重定向到文件，控制台默认带缓冲，
+        // 进程一旦卡住，缓冲区里的最后几行就看不到了 —— 排查时吃过这个亏。
+        Console.Out.Flush();
     }
 }

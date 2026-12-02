@@ -67,18 +67,6 @@ public static class ArcGeometry
         return pts;
     }
 
-    /// <summary>把折线转成 GraphicsPath（用于描边）。</summary>
-    public static GraphicsPath BuildPath(float t0, float t1, int segments)
-    {
-        var path = new GraphicsPath();
-        PointF[] pts = SamplePath(t0, t1, segments);
-        if (pts.Length >= 2)
-        {
-            path.AddLines(pts);
-        }
-        return path;
-    }
-
     /// <summary>
     /// 反解：给定视箱内的点，找出曲线上最接近的 t。
     ///

@@ -6,22 +6,26 @@ using System.Windows.Forms;
 namespace ThemeSwitcher.UI;
 
 /// <summary>
-/// 开关：40×20 胶囊，圆点 12px。
+/// 开关：视觉 40×20 的胶囊 + 12px 圆点，控件矩形 44×24（多出来的 4/4 是命中区）。
 ///
-/// 关于点击区：控件本身是 40×20。原注释写「点击区做成 44px 高（由所在行提供）」，
-/// 但没有任何代码实现这件事——那是计划而非事实，属于名不副实的注释。
+/// 这一版修掉三个"说的和做的不一样"：
+///   1. **禁用态没有视觉**：`Enabled=false` 只挡了输入，画出来和能点的一模一样。
+///      现在整体 40% 透明 + 不画 hover/focus 环；
+///   2. **hover 和 focus 画同一个环**：分不清"鼠标在这"还是"键盘在这"。
+///      现在 hover = 轨道底色变化，focus = 外面一圈 2px 环；
+///   3. **圆点是硬跳的**：现在 120ms 从左边滑到右边，轨道颜色跟着一起过渡。
 ///
-/// 现在改为如实描述：可点击范围就是 40×20 的控件矩形。
-/// 桌面鼠标场景下 20px 高度足够（Windows 原生复选框约 13px 也可用），
-/// 因此没有为了凑 44px 去扩大命中区——那会改变视觉重心与行高，
-/// 属于独立的设计决策，不应混在注释修正里悄悄做掉。
+/// 圆点用"绘制偏移"而不是改控件 Location —— 后者会触发父容器重新布局，
+/// 每帧一次布局就是卡顿的来源。
 /// </summary>
 public sealed class ToggleSwitch : Control
 {
-    private const int W = 40;
-    private const int H = 20;
+    private const int TrackW = 40;
+    private const int TrackH = 20;
     private const int Knob = 12;
     private const int KnobPad = 3;
+    private const int HitPadX = 2;
+    private const int HitPadY = 2;
 
     private bool _checked;
     private bool _hover;
@@ -41,7 +45,7 @@ public sealed class ToggleSwitch : Control
         DoubleBuffered = true;
         TabStop = true;
         BackColor = Color.Transparent;
-        Size = new Size(W, H);
+        Size = new Size(UiScale.S(TrackW + HitPadX * 2), UiScale.S(TrackH + HitPadY * 2));
         Cursor = Cursors.Hand;
     }
 
@@ -60,8 +64,10 @@ public sealed class ToggleSwitch : Control
             {
                 return;
             }
+            float from = Anim.Get(this, "knob", _checked ? 1f : 0f);
             _checked = value;
-            Invalidate();
+            Anim.FromTo(this, "knob", from, value ? 1f : 0f, Anim.Normal);
+            AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
             CheckedChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -70,6 +76,7 @@ public sealed class ToggleSwitch : Control
     public void SetCheckedSilent(bool value)
     {
         _checked = value;
+        Anim.FromTo(this, "knob", _checked ? 1f : 0f, _checked ? 1f : 0f, 1);
         Invalidate();
     }
 
@@ -77,7 +84,7 @@ public sealed class ToggleSwitch : Control
     {
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        // 背景交给父容器画同一片渐变。
+
         if (Parent is IBackdropProvider backdrop)
         {
             backdrop.PaintBackdrop(g, Bounds);
@@ -87,38 +94,58 @@ public sealed class ToggleSwitch : Control
             g.Clear(Parent?.BackColor ?? _tokens.Surface);
         }
 
-        var track = new Rectangle(0, 0, W - 1, H - 1);
-        using (GraphicsPath path = UiGeometry.RoundedRect(track, H / 2))
+        float alpha = Enabled ? 1f : 0.4f;
+        float p = Math.Clamp(Anim.Get(this, "knob", _checked ? 1f : 0f), 0f, 1f);
+
+        int padX = UiScale.S(HitPadX);
+        int padY = UiScale.S(HitPadY);
+        var track = new Rectangle(
+            padX, padY,
+            Width - padX * 2 - 1,
+            Height - padY * 2 - 1);
+        int radius = track.Height / 2;
+
+        // 轨道底色：off → on 的颜色跟着圆点一起过渡。
+        Color trackColor = Lerp(_tokens.SwitchOff, _tokens.Accent, p);
+        if (Enabled && _hover)
         {
-            using (var fill = new SolidBrush(_checked ? _tokens.Accent : _tokens.SwitchOff))
+            // hover 只改表面，不加环：与 focus 拉开区别。
+            trackColor = Lerp(trackColor, _tokens.Text, 0.10f);
+        }
+
+        using (GraphicsPath path = UiGeometry.RoundedRect(track, radius))
+        {
+            using (var fill = new SolidBrush(ArcControl.Fade(trackColor, alpha)))
             {
                 g.FillPath(fill, path);
             }
-            if (!_checked)
+            if (p < 0.5f)
             {
-                using var line = new Pen(_tokens.LineStrong, 1f);
+                // 关态补一道发丝线：否则浅色主题里浅轨几乎融进背景。
+                using var line = new Pen(ArcControl.Fade(_tokens.LineStrong, alpha), 1f);
                 g.DrawPath(line, path);
             }
         }
 
-        // 圆点位置：关=左边，开=右边，中间做缓动由 WinForms 重绘驱动。
-        int knobX = _checked ? W - Knob - KnobPad : KnobPad;
-        int knobY = (H - Knob) / 2;
+        // 圆点：位置由进度决定，不碰控件矩形。
+        int knob = UiScale.S(Knob);
+        int knobPad = UiScale.S(KnobPad);
+        int travel = track.Width - knob - knobPad * 2;
+        int knobX = track.X + knobPad + (int)Math.Round(travel * p);
+        int knobY = track.Y + (track.Height - knob) / 2;
 
-        using (var knobShadow = new SolidBrush(Color.FromArgb(50, 0, 0, 0)))
+        using (var knobBrush = new SolidBrush(ArcControl.Fade(
+            p > 0.5f ? _tokens.SwitchOnKnob : _tokens.SwitchKnob, alpha)))
         {
-            g.FillEllipse(knobShadow, knobX, knobY + 1, Knob, Knob);
-        }
-        using (var knobBrush = new SolidBrush(_checked ? _tokens.SwitchOnKnob : _tokens.SwitchKnob))
-        {
-            g.FillEllipse(knobBrush, knobX, knobY, Knob, Knob);
+            g.FillEllipse(knobBrush, knobX, knobY, knob, knob);
         }
 
-        if (_hover || Focused)
+        // 焦点：外侧 2px 环，留 3px 间隙。
+        if (Focused && Enabled)
         {
-            using var pen = new Pen(Color.FromArgb(120, _tokens.Accent), 1.5f);
-            using GraphicsPath path = UiGeometry.RoundedRect(
-                Rectangle.Inflate(track, 2, 2), H / 2 + 2);
+            using var pen = new Pen(ArcControl.Fade(_tokens.Accent, alpha), Math.Max(1f, UiScale.S(1.6f)));
+            Rectangle ring = Rectangle.Inflate(track, UiScale.S(3), UiScale.S(3));
+            using GraphicsPath path = UiGeometry.RoundedRect(ring, ring.Height / 2);
             g.DrawPath(pen, path);
         }
     }
@@ -144,11 +171,8 @@ public sealed class ToggleSwitch : Control
         {
             return;
         }
-        // 禁用状态必须真的禁用。
-        //
         // 自绘控件不继承 Windows 默认的「Disabled 时丢弃鼠标输入」行为：
-        // 不显式判断的话，用户点一个看起来是灰的开关，值却会变——
-        // 界面上说的和实际行为不一致，这是最糟糕的一类交互问题。
+        // 不显式判断的话，用户点一个看起来是灰的开关，值却会变。
         if (!Enabled)
         {
             return;
@@ -184,5 +208,16 @@ public sealed class ToggleSwitch : Control
     {
         base.OnLostFocus(e);
         Invalidate();
+    }
+
+    /// <summary>线性插值两个颜色（含 alpha 各自保留最高值，避免半透明色被算成灰）。</summary>
+    private static Color Lerp(Color a, Color b, float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return Color.FromArgb(
+            Math.Max(a.A, b.A),
+            (int)Math.Round(a.R + (b.R - a.R) * t),
+            (int)Math.Round(a.G + (b.G - a.G) * t),
+            (int)Math.Round(a.B + (b.B - a.B) * t));
     }
 }

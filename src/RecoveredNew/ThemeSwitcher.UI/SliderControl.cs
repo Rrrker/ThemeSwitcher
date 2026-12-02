@@ -6,17 +6,21 @@ using System.Windows.Forms;
 namespace ThemeSwitcher.UI;
 
 /// <summary>
-/// 亮度滑条：4px 轨道 + 14px 圆点，悬停时圆点放大到 18px。
+/// 亮度滑条：4px 轨道 + 14px 圆点。
 ///
-/// 这里用自绘而不是 <see cref="TrackBar"/>，原因是原生 TrackBar 的
-/// 深色模式依赖未公开的 SetWindowTheme("DarkMode_Explorer")，
+/// 自绘的原因：原生 TrackBar 的深色模式依赖未公开的 SetWindowTheme，
 /// 滑轨和箭头经常仍是白色，跟着主题切不过来。
+///
+/// 这一版重做了圆点：原来画的是"白色圆点 + 黑色阴影"，那是 iOS 的语言，
+/// 跟面板里扁平的 Windows 开关不是一套。现在改成
+/// **实心 Accent 圆点 + 一圈背景色挖空环**：既有清楚的边界，又不靠阴影。
+/// 悬停时圆点从 14 长到 16（100ms），是唯一一个"会动"的反馈。
 /// </summary>
 public sealed class SliderControl : Control
 {
-    private const int TrackHeight = 4;
-    private const int ThumbRadius = 7;
-    private const int ThumbRadiusHover = 9;
+    private const int TrackHeightDesign = 4;
+    private const int ThumbRadiusDesign = 7;
+    private const int ThumbBarGapDesign = 2;
 
     private int _value;
     private bool _hover;
@@ -37,7 +41,7 @@ public sealed class SliderControl : Control
         DoubleBuffered = true;
         TabStop = true;
         BackColor = Color.Transparent;
-        Height = 28;
+        Height = UiScale.S(28);
         Minimum = 0;
         Maximum = 100;
         Cursor = Cursors.Hand;
@@ -65,6 +69,8 @@ public sealed class SliderControl : Control
             }
             _value = v;
             Invalidate();
+            // 屏幕阅读器要知道数值变了（无障碍名称在 QuickPanelForm 里给）。
+            AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
             ValueChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -80,15 +86,17 @@ public sealed class SliderControl : Control
         ? 0f
         : (_value - Minimum) / (float)(Maximum - Minimum);
 
-    private int TrackLeft => ThumbRadius + 2;
-    private int TrackRight => Width - ThumbRadius - 2;
+    private int Radius => UiScale.S(ThumbRadiusDesign);
+
+    private int TrackLeft => Radius + UiScale.S(ThumbBarGapDesign);
+    private int TrackRight => Width - Radius - UiScale.S(ThumbBarGapDesign);
     private int TrackWidthPx => Math.Max(1, TrackRight - TrackLeft);
 
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        // 背景交给父容器画同一片渐变。
+
         if (Parent is IBackdropProvider backdrop)
         {
             backdrop.PaintBackdrop(g, Bounds);
@@ -98,16 +106,16 @@ public sealed class SliderControl : Control
             g.Clear(Parent?.BackColor ?? _tokens.Surface);
         }
 
+        // 禁用时整体降透明度：让"现在不能调"一眼可见，
+        // 而不是只有鼠标点上去没反应才发现。
+        float alpha = Enabled ? 1f : 0.4f;
+
         int cy = Height / 2;
-        var trackRect = new Rectangle(TrackLeft, cy - TrackHeight / 2, TrackWidthPx, TrackHeight);
+        int trackH = Math.Max(2, UiScale.S(TrackHeightDesign));
+        var trackRect = new Rectangle(TrackLeft, cy - trackH / 2, TrackWidthPx, trackH);
 
-        // 禁用时整体降透明度：让「现在不能调」在视觉上一眼可见，
-        // 而不是只有鼠标点上去没反应才发现。功能禁用必须伴随可见的禁用态，
-        // 否则用户会以为程序卡了。
-        float opacity = Enabled ? 1f : 0.4f;
-
-        using (GraphicsPath path = UiGeometry.RoundedRect(trackRect, TrackHeight / 2))
-        using (var brush = new SolidBrush(Fade(_tokens.Track, opacity)))
+        using (GraphicsPath path = UiGeometry.RoundedRect(trackRect, trackH / 2))
+        using (var brush = new SolidBrush(ArcControl.Fade(_tokens.Track, alpha)))
         {
             g.FillPath(brush, path);
         }
@@ -115,33 +123,33 @@ public sealed class SliderControl : Control
         int fillW = (int)Math.Round(TrackWidthPx * Progress);
         if (fillW > 0)
         {
-            var fillRect = new Rectangle(TrackLeft, cy - TrackHeight / 2, fillW, TrackHeight);
-            using GraphicsPath path = UiGeometry.RoundedRect(fillRect, TrackHeight / 2);
-            using var brush = new SolidBrush(Fade(_tokens.Accent, opacity));
+            var fillRect = new Rectangle(TrackLeft, cy - trackH / 2, fillW, trackH);
+            using GraphicsPath path = UiGeometry.RoundedRect(fillRect, trackH / 2);
+            using var brush = new SolidBrush(ArcControl.Fade(_tokens.Accent, alpha));
             g.FillPath(brush, path);
         }
 
-        // 圆点
-        int r = _hover || _dragging ? ThumbRadiusHover : ThumbRadius;
+        // ---- 圆点 ----
+        float hoverV = Enabled ? Anim.Get(this, "thumb", _hover || _dragging ? 1f : 0f) : 0f;
+        int r = Radius + (int)Math.Round(UiScale.S(1.5f) * hoverV);
         int cx = TrackLeft + (int)Math.Round(TrackWidthPx * Progress);
-        using (var shadow = new SolidBrush(Color.FromArgb(60, 0, 0, 0)))
+
+        // 背景色环：把圆点从轨道上"挖"出来，同时给它一个有厚度的边。
+        using (var ring = new SolidBrush(ArcControl.Fade(_tokens.Surface, alpha)))
         {
-            g.FillEllipse(shadow, cx - r, cy - r + 1, r * 2, r * 2);
+            g.FillEllipse(ring, cx - r - 2, cy - r - 2, (r + 2) * 2, (r + 2) * 2);
         }
-        using (var white = new SolidBrush(Color.White))
+        using (var dot = new SolidBrush(ArcControl.Fade(_tokens.Accent, alpha)))
         {
-            g.FillEllipse(white, cx - r, cy - r, r * 2, r * 2);
-        }
-        using (var accent = new SolidBrush(_tokens.Accent))
-        {
-            int ir = Math.Max(2, r - 4);
-            g.FillEllipse(accent, cx - ir, cy - ir, ir * 2, ir * 2);
+            g.FillEllipse(dot, cx - r, cy - r, r * 2, r * 2);
         }
 
+        // ---- 焦点：环画在圆点外侧，和 hover 的"变大"区分开 ----
         if (Focused)
         {
-            using var pen = new Pen(Color.FromArgb(140, _tokens.Accent), 1.5f);
-            g.DrawEllipse(pen, cx - r - 2, cy - r - 2, (r + 2) * 2, (r + 2) * 2);
+            using var pen = new Pen(ArcControl.Fade(_tokens.Accent, alpha), Math.Max(1f, UiScale.S(1.6f)));
+            int rr = r + UiScale.S(4);
+            g.DrawEllipse(pen, cx - rr, cy - rr, rr * 2, rr * 2);
         }
     }
 
@@ -152,17 +160,6 @@ public sealed class SliderControl : Control
         Value = Minimum + (int)Math.Round(ratio * (Maximum - Minimum));
     }
 
-    /// <summary>按比例降低颜色的不透明度（含原 alpha），用于禁用态。</summary>
-    private static Color Fade(Color color, float factor)
-    {
-        if (factor >= 1f)
-        {
-            return color;
-        }
-        int a = (int)Math.Round(color.A * Math.Clamp(factor, 0f, 1f));
-        return Color.FromArgb(a, color.R, color.G, color.B);
-    }
-
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
@@ -170,11 +167,7 @@ public sealed class SliderControl : Control
         {
             return;
         }
-        // 禁用时丢弃输入。
-        //
-        // 自绘控件不会自动得到 Windows 的「Disabled 忽略鼠标」行为：
-        // 不判断的话，显示器不支持调光时滑条看起来是灰的，用户一拖却真的
-        // 改了值、还会写进配置 —— 界面与行为直接矛盾。
+        // 自绘控件不会自动得到"禁用时丢弃鼠标输入"，必须显式挡。
         if (!Enabled)
         {
             return;
@@ -210,17 +203,14 @@ public sealed class SliderControl : Control
     {
         base.OnMouseEnter(e);
         _hover = true;
-        Invalidate();
+        Anim.FromTo(this, "thumb", 0f, 1f, Anim.Fast);
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
         _hover = false;
-        if (!_dragging)
-        {
-            Invalidate();
-        }
+        Anim.FromTo(this, "thumb", 1f, 0f, Anim.Fast);
     }
 
     protected override bool IsInputKey(Keys keyData) =>
@@ -232,12 +222,8 @@ public sealed class SliderControl : Control
     {
         base.OnKeyDown(e);
 
-        // 禁用时同样要挡键盘。
-        //
-        // 鼠标路径 In OnMouseDown 已经判断了 Enabled，但键盘漏了：
-        // 用 Tab 把焦点移到灰掉的滑条上按方向键，值仍会变、
-        // 还会触发 ValueChanged 去改真实亮度并写配置。
-        // ToggleSwitch 在同一轮里已经补过，这里是同类遗漏。
+        // 禁用时同样要挡键盘：否则用 Tab 把焦点移到灰掉的滑条上按方向键，
+        // 值仍会变、还会触发 ValueChanged 去改真实亮度并写配置。
         if (!Enabled)
         {
             return;

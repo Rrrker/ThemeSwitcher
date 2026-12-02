@@ -120,4 +120,31 @@ internal static class Win32
 		{
 		}
 	}
+
+	/// <summary>SPI_GETCLIENTAREAANIMATION：系统「动画效果」开关。</summary>
+	private const int SpiGetClientAreaAnimation = 0x1042;
+
+	[DllImport("user32.dll", SetLastError = true)]
+	private static extern bool SystemParametersInfo(int uiAction, int uiParam, out int pvParam, int fWinIni);
+
+	/// <summary>
+	/// 系统是否开启了「辅助功能 → 视觉效果 → 动画效果」。
+	///
+	/// 关掉它的用户（晕动症、远程桌面、老机器）不该被我们的淡入和滑块运动打扰。
+	/// 读不到时返回 true：宁可动画正常，也不要因为一次 API 调用失败而永久关掉动效。
+	/// </summary>
+	public static bool ClientAreaAnimationEnabled()
+	{
+		try
+		{
+			if (SystemParametersInfo(SpiGetClientAreaAnimation, 0, out int value, 0))
+			{
+				return value != 0;
+			}
+		}
+		catch
+		{
+		}
+		return true;
+	}
 }

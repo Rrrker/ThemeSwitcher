@@ -129,15 +129,16 @@ public sealed class TrayApp : ApplicationContext
 
     private void BuildContextMenu()
     {
-        ThemePalette palette = ThemePalette.Detect();
+        // 菜单和面板共用一套 token：同一个程序里不再有两副面孔。
+        ThemeTokens tokens = ThemeTokens.For(ThemeService.GetCurrentTheme() == AppTheme.Dark);
 
         var menu = new ContextMenuStrip
         {
-            Renderer = new ModernMenuRenderer(palette),
-            Font = FontHelper.Ui9,
+            Renderer = new ModernMenuRenderer(tokens),
+            Font = tokens.FontSmPt,
             ShowImageMargin = false,
-            BackColor = palette.SurfaceElevated,
-            ForeColor = palette.OnSurface
+            BackColor = tokens.Surface,
+            ForeColor = tokens.Text
         };
 
         AppTheme current = ThemeService.GetCurrentTheme();
@@ -209,10 +210,10 @@ public sealed class TrayApp : ApplicationContext
         {
             return;
         }
-        ThemePalette palette = ThemePalette.Detect();
-        _contextMenu.BackColor = palette.SurfaceElevated;
-        _contextMenu.ForeColor = palette.OnSurface;
-        _contextMenu.Renderer = new ModernMenuRenderer(palette);
+        ThemeTokens tokens = ThemeTokens.For(ThemeService.GetCurrentTheme() == AppTheme.Dark);
+        _contextMenu.BackColor = tokens.Surface;
+        _contextMenu.ForeColor = tokens.Text;
+        _contextMenu.Renderer = new ModernMenuRenderer(tokens);
 
         AppTheme current = ThemeService.GetCurrentTheme();
         _miCurrent.Text = "当前：" + (current == AppTheme.Light ? "浅色" : "深色");
